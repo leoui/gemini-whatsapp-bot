@@ -41,3 +41,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}th{co
 code{background:var(--field);padding:1px 6px;border-radius:5px;font-size:12px}
 #qr{display:block;width:300px;max-width:100%;height:auto;image-rendering:pixelated;background:#fff;padding:8px;border-radius:var(--r)}
 @media (max-width:600px){main{padding:14px}.card{padding:18px}}
+form.inline{display:flex;gap:12px;align-items:flex-end;margin-top:16px}
+form.inline label{flex:1;margin:0}
+form.inline button{margin:0}
+button:disabled{opacity:.6;cursor:wait}

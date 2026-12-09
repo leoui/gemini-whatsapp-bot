@@ -18,9 +18,47 @@
     });
     if (res.status === 401) { logout('Token ditolak.'); throw new Error('unauthorized'); }
     if (res.status === 429) { logout('Terlalu banyak percobaan. Coba lagi 15 menit lagi.'); throw new Error('locked'); }
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok && !opts.raw) throw new Error('HTTP ' + res.status);
     return res;
   }
+
+  async function loadKeys() {
+    let keys = [];
+    try { keys = await api('/api/v1/keys').then(r => r.json()); } catch { return; }
+    const tb = $('keys'); tb.replaceChildren();
+    for (const k of keys) {
+      const tr = document.createElement('tr');
+      const c1 = document.createElement('td'); c1.textContent = k.hint;
+      const c2 = document.createElement('td'); c2.textContent = k.source === 'server' ? 'server' : 'dashboard';
+      const c3 = document.createElement('td'); c3.textContent = k.usable ? '✅ siap' : '⏸ jeda (kuota/sibuk)';
+      const c4 = document.createElement('td');
+      if (k.removable) {
+        const b = document.createElement('button');
+        b.className = 'ghost'; b.textContent = 'Hapus';
+        b.onclick = async () => {
+          if (!confirm('Hapus key ' + k.hint + '?')) return;
+          await api('/api/v1/keys/' + encodeURIComponent(k.id), { method: 'DELETE' }).catch(() => {});
+          loadKeys();
+        };
+        c4.append(b);
+      }
+      tr.append(c1, c2, c3, c4); tb.append(tr);
+    }
+  }
+
+  $('keyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('newKey'), msg = $('keyMsg'), btn = e.submitter;
+    msg.textContent = 'Mengecek key ke Google…'; btn.disabled = true;
+    try {
+      const res = await api('/api/v1/keys', { method: 'POST', raw: true,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: inp.value.trim() }) });
+      const out = await res.json().catch(() => ({}));
+      if (res.ok) { msg.textContent = 'Key ' + out.hint + ' ditambahkan dan langsung dipakai.'; inp.value = ''; loadKeys(); }
+      else msg.textContent = 'Gagal: ' + (out.error || ('HTTP ' + res.status));
+    } catch { msg.textContent = 'Gagal menghubungi bot.'; }
+    finally { btn.disabled = false; }
+  });
 
   function fill(dl, obj) {
     dl.replaceChildren();
@@ -42,6 +80,7 @@
         api('/api/v1/groups').then(r => r.json()),
       ]);
       fill($('status'), st); fill($('info'), info);
+      loadKeys();
       setConn(true);
       $('pairState').textContent = pair.linked ? 'Perangkat sudah terhubung.' :
         pair.has_qr ? 'Pindai QR ini dari WhatsApp → Perangkat tertaut.' : 'Menunggu QR dari server…';

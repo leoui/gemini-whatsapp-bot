@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +53,23 @@ type Deps struct {
 	Settings    *settings.Store
 	Owners      int // count only; owner numbers are env-only
 	Audit       func(action string, kv ...any)
+	Keys        KeyAdmin // nil = key management disabled
+}
+
+// KeyView is what the admin sees about a key: never the key itself.
+type KeyView struct {
+	ID        string `json:"id"`
+	Source    string `json:"source"` // "server" (env/credential) or "dashboard"
+	Hint      string `json:"hint"`   // last 4 characters
+	Usable    bool   `json:"usable"`
+	Removable bool   `json:"removable"`
+}
+
+// KeyAdmin manages Gemini API keys added from the dashboard (write-only).
+type KeyAdmin interface {
+	List() []KeyView
+	Add(ctx context.Context, key string) (KeyView, error)
+	Remove(id string) (bool, error)
 }
 
 // Pairing holds the current QR code (if the device is not linked yet).
@@ -166,6 +184,63 @@ func New(addr string, d Deps) *http.Server {
 		}
 		writeJSON(w, map[string]any{"settings": out, "owners": d.Owners})
 	})
+	api.HandleFunc("GET /api/v1/keys", func(w http.ResponseWriter, _ *http.Request) {
+		if d.Keys == nil {
+			writeJSON(w, []KeyView{})
+			return
+		}
+		writeJSON(w, d.Keys.List())
+	})
+	api.HandleFunc("POST /api/v1/keys", func(w http.ResponseWriter, r *http.Request) {
+		if d.Keys == nil {
+			http.Error(w, `{"error":"disabled"}`, http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, `{"error":"content-type must be application/json"}`, http.StatusUnsupportedMediaType)
+			return
+		}
+		var in struct {
+			Key string `json:"key"`
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		v, err := d.Keys.Add(ctx, strings.TrimSpace(in.Key))
+		if err != nil {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			writeJSON(w, map[string]string{"error": err.Error()})
+			return
+		}
+		if d.Audit != nil {
+			d.Audit("gemini_key_added", "ip", clientIP(r), "id", v.ID, "hint", v.Hint)
+		}
+		writeJSON(w, v)
+	})
+	api.HandleFunc("DELETE /api/v1/keys/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if d.Keys == nil {
+			http.Error(w, `{"error":"disabled"}`, http.StatusNotFound)
+			return
+		}
+		ok, err := d.Keys.Remove(r.PathValue("id"))
+		switch {
+		case err != nil:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			writeJSON(w, map[string]string{"error": err.Error()})
+		case !ok:
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		default:
+			if d.Audit != nil {
+				d.Audit("gemini_key_removed", "ip", clientIP(r), "id", r.PathValue("id"))
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 	api.HandleFunc("GET /api/v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
 		code, linked := d.Pairing.get()
 		writeJSON(w, map[string]any{"linked": linked, "has_qr": code != ""})
@@ -270,7 +345,7 @@ func cors(origins map[string]bool, next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", o)
 			h.Set("Vary", "Origin")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			h.Set("Access-Control-Allow-Methods", "GET, PUT, DELETE")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
 			h.Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {

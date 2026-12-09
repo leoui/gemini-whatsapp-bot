@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leoui/gemini-whatsapp-bot/internal/keystore"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -89,7 +91,13 @@ func run() error {
 		log.Warn("MEMORY_KEY not set: conversation memory stored unencrypted (file mode 0600)")
 	}
 	hc := llm.NewHTTPClient(cfg.HTTPTimeout)
+	keys, err := keystore.Open(cfg.DataDir, cfg.MemoryKey)
+	if err != nil {
+		return err
+	}
 	gem := llm.NewGemini(hc, cfg.GeminiModel, cfg.GeminiKeys)
+	ka := &keyAdmin{cfg: cfg, store: keys, gem: gem, http: hc}
+	ka.apply()
 	b := &bot.Bot{
 		Cfg: cfg, Policy: authz.NewPolicy(cfg), Limiter: authz.NewLimiter(cfg.RatePerMinute),
 		Gemini: gem,
@@ -143,9 +151,10 @@ func run() error {
 			Token: cfg.StatusToken, Origins: cfg.AdminOrigins, Stats: b.Stats, Sched: sched, Pairing: pair, Groups: grp, GroupName: client.GroupName, AllowedNets: cfg.AdminNets,
 			Settings: setStore, Owners: len(cfg.Owners),
 			Audit: func(a string, kv ...any) { log.Info("audit: "+a, kv...) },
+			Keys:  ka,
 			Info: func() map[string]any {
 				st := setStore.Get()
-				return map[string]any{"version": version, "gemini_model": cfg.GeminiModel, "gemini_keys": len(cfg.GeminiKeys), "gemini_keys_usable": func() int { u, _ := gem.KeyStatus(); return u }(),
+				return map[string]any{"version": version, "gemini_model": gem.CurrentModel(), "gemini_keys": len(cfg.GeminiKeys) + len(keys.Keys()), "gemini_keys_usable": func() int { u, _ := gem.KeyStatus(); return u }(),
 					"groq": cfg.GroqKey != "", "claude": cfg.ClaudeKey != "", "owners": len(cfg.Owners), "allowed": len(st.Allowed),
 					"groups": st.AllowGroups, "groups_enabled": len(grp.List()), "calendar": b.Google != nil,
 					"drive_backup": b.Google != nil && cfg.BackupKey != nil, "memory_chats": mem.Chats(), "memory_encrypted": cfg.MemoryKey != nil, "human_behavior": st.Human.Enabled, "max_per_hour": st.Human.MaxPerHour, "image_gen": cfg.PollinationsKey != "" || len(cfg.GeminiKeys) > 0, "rate_per_minute": st.RatePerMinute, "timezone": cfg.Timezone.String()}
@@ -198,4 +207,77 @@ func backupLoop(ctx context.Context, log *slog.Logger, gc *google.Client, cfg *c
 		case <-t.C:
 		}
 	}
+}
+
+// keyAdmin lets the web admin add/remove Gemini keys (write-only). Keys from
+// the server (env/systemd credential) are listed but cannot be removed.
+type keyAdmin struct {
+	cfg   *config.Config
+	store *keystore.Store
+	gem   *llm.Gemini
+	http  *http.Client
+	mu    sync.Mutex
+}
+
+func (k *keyAdmin) all() []config.Secret {
+	out := append([]config.Secret(nil), k.cfg.GeminiKeys...)
+	for _, s := range k.store.Keys() {
+		out = append(out, config.Secret(s))
+	}
+	return out
+}
+
+func (k *keyAdmin) apply() { k.gem.SetKeys(k.all()) }
+
+func hint(s string) string {
+	if len(s) < 8 {
+		return "…"
+	}
+	return "…" + s[len(s)-4:]
+}
+
+func (k *keyAdmin) List() []statusapi.KeyView {
+	usable := k.gem.KeyUsable()
+	var out []statusapi.KeyView
+	i := 0
+	for n, s := range k.cfg.GeminiKeys {
+		out = append(out, statusapi.KeyView{ID: fmt.Sprintf("server-%d", n+1), Source: "server", Hint: hint(s.Reveal()), Usable: i < len(usable) && usable[i]})
+		i++
+	}
+	for _, e := range k.store.Entries() {
+		out = append(out, statusapi.KeyView{ID: e.ID, Source: "dashboard", Hint: hint(e.Key), Usable: i < len(usable) && usable[i], Removable: true})
+		i++
+	}
+	return out
+}
+
+func (k *keyAdmin) Add(ctx context.Context, key string) (statusapi.KeyView, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !keystore.ValidFormat(key) {
+		return statusapi.KeyView{}, keystore.ErrFormat
+	}
+	if err := llm.Ping(ctx, k.http, key); err != nil {
+		return statusapi.KeyView{}, err
+	}
+	var existing []string
+	for _, s := range k.cfg.GeminiKeys {
+		existing = append(existing, s.Reveal())
+	}
+	e, err := k.store.Add(key, existing)
+	if err != nil {
+		return statusapi.KeyView{}, err
+	}
+	k.apply()
+	return statusapi.KeyView{ID: e.ID, Source: "dashboard", Hint: hint(key), Usable: true, Removable: true}, nil
+}
+
+func (k *keyAdmin) Remove(id string) (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	ok, err := k.store.Remove(id)
+	if ok {
+		k.apply()
+	}
+	return ok, err
 }

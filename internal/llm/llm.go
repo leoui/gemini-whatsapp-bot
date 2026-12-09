@@ -243,6 +243,49 @@ func (g *Gemini) coolDown(i int, d time.Duration) {
 	g.idx = (i + 1) % len(g.keys)
 }
 
+// SetKeys replaces the key list at runtime (keys added/removed in the web
+// admin). Cool-downs are reset.
+func (g *Gemini) SetKeys(keys []config.Secret) {
+	g.mu.Lock()
+	g.keys, g.idx, g.cool = keys, 0, nil
+	g.mu.Unlock()
+}
+
+// KeyUsable reports, per key index, whether it is usable right now.
+func (g *Gemini) KeyUsable() []bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	out := make([]bool, len(g.keys))
+	for i := range g.keys {
+		until, ok := g.cool[i]
+		out[i] = !ok || now.After(until)
+	}
+	return out
+}
+
+// Ping checks that a key works (lists one model). Used before saving a key.
+func Ping(ctx context.Context, h *http.Client, key string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("x-goog-api-key", key)
+	resp, err := h.Do(req)
+	if err != nil {
+		return errors.New("tidak bisa menghubungi Google")
+	}
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode == 200:
+		return nil
+	case resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403:
+		return errors.New("key ditolak Google (tidak valid atau API belum aktif)")
+	default:
+		return fmt.Errorf("Google menjawab %d, coba lagi nanti", resp.StatusCode)
+	}
+}
+
 // KeyStatus reports how many keys are usable right now (for the admin app).
 func (g *Gemini) KeyStatus() (usable, total int) {
 	g.mu.Lock()
