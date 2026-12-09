@@ -37,7 +37,7 @@ type Media struct {
 }
 
 type Client interface {
-	Generate(ctx context.Context, system string, history []Turn, prompt string, media *Media) (string, error)
+	Generate(ctx context.Context, system string, history []Turn, prompt string, media []*Media) (string, error)
 }
 
 func NewHTTPClient(timeout time.Duration) *http.Client {
@@ -75,7 +75,7 @@ func (g *Gemini) SetModel(m string) { g.mu.Lock(); g.Model = m; g.mu.Unlock() }
 // CurrentModel returns the model in use.
 func (g *Gemini) CurrentModel() string { g.mu.Lock(); defer g.mu.Unlock(); return g.Model }
 
-func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, prompt string, media *Media) (string, error) {
+func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, prompt string, media []*Media) (string, error) {
 	type part struct {
 		Text       string         `json:"text,omitempty"`
 		InlineData map[string]any `json:"inlineData,omitempty"`
@@ -89,8 +89,10 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 		contents = append(contents, content{Role: t.Role, Parts: []part{{Text: t.Text}}})
 	}
 	user := content{Role: "user", Parts: []part{{Text: prompt}}}
-	if media != nil {
-		user.Parts = append(user.Parts, part{InlineData: map[string]any{"mimeType": media.MIME, "data": media.Data}})
+	for _, md := range media { // earlier attachments first, newest last
+		if md != nil {
+			user.Parts = append(user.Parts, part{InlineData: map[string]any{"mimeType": md.MIME, "data": md.Data}})
+		}
 	}
 	contents = append(contents, user)
 	body, _ := json.Marshal(map[string]any{
@@ -218,7 +220,7 @@ type Groq struct {
 	Key   config.Secret
 }
 
-func (q *Groq) Generate(ctx context.Context, system string, history []Turn, prompt string, _ *Media) (string, error) {
+func (q *Groq) Generate(ctx context.Context, system string, history []Turn, prompt string, _ []*Media) (string, error) {
 	msgs := []map[string]string{{"role": "system", "content": system}}
 	for _, t := range history {
 		role := t.Role
@@ -252,7 +254,7 @@ type Claude struct {
 	Key   config.Secret
 }
 
-func (c *Claude) Generate(ctx context.Context, system string, history []Turn, prompt string, _ *Media) (string, error) {
+func (c *Claude) Generate(ctx context.Context, system string, history []Turn, prompt string, _ []*Media) (string, error) {
 	var msgs []map[string]string
 	for _, t := range history {
 		role := t.Role

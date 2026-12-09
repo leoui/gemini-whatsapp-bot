@@ -35,7 +35,7 @@ import (
 
 type fakeLLM struct{ out string }
 
-func (f fakeLLM) Generate(context.Context, string, []llm.Turn, string, *llm.Media) (string, error) {
+func (f fakeLLM) Generate(context.Context, string, []llm.Turn, string, []*llm.Media) (string, error) {
 	return f.out, nil
 }
 
