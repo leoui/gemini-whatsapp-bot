@@ -13,9 +13,9 @@
 <main>
 <section id="login" class="card">
   <h2>Hubungkan ke bot</h2>
-  <p class="muted">Masukkan URL Admin API (lewat Cloudflare Tunnel) dan token admin. Token hanya disimpan di tab ini (sessionStorage) dan hilang saat tab ditutup.</p>
+  <p class="muted">Masukkan URL Admin API dan token admin yang ditampilkan skrip instalasi di server. Token hanya disimpan di tab ini (sessionStorage) dan hilang saat tab ditutup.</p>
   <form id="loginForm" autocomplete="off">
-    <label>URL Admin API <input id="apiUrl" type="url" placeholder="https://wabot-api.domainanda.com" required pattern="https://.*"></label>
+    <label>URL Admin API <input id="apiUrl" type="url" value="https://botkita-api.leoui.me" placeholder="https://botkita-api.leoui.me" required pattern="https://.*"></label>
     <label>Token admin <input id="token" type="password" minlength="32" required></label>
     <button type="submit">Hubungkan</button>
     <p id="loginErr" class="err" role="alert"></p>

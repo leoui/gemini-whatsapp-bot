@@ -10,3 +10,4 @@
 session.db*
 .wrangler/
 .cloudflare/
+/dist/

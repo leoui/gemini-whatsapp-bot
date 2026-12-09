@@ -9,8 +9,6 @@ User=wabot
 Group=wabot
 EnvironmentFile=/etc/wabot/wabot.env
 # Secrets via systemd-creds (encrypted at rest), visible only to this unit in /run/credentials
-LoadCredentialEncrypted=gemini:/etc/wabot/creds/gemini.cred
-LoadCredentialEncrypted=status_token:/etc/wabot/creds/status_token.cred
 ExecStart=/usr/local/bin/wabot
 Restart=on-failure
 RestartSec=5s
