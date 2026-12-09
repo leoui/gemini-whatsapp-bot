@@ -19,10 +19,12 @@ import (
 
 const maxKeys = 20
 
-var geminiKeyRe = regexp.MustCompile(`^AIza[0-9A-Za-z_\-]{30,45}$`)
+// Google has more than one key format (classic "AIza…" and newer ones), so
+// only the character set and length are checked here; Ping verifies the key.
+var geminiKeyRe = regexp.MustCompile(`^[0-9A-Za-z._\-]{20,200}$`)
 
 var (
-	ErrFormat    = errors.New("format key tidak valid (key Gemini diawali AIza)")
+	ErrFormat    = errors.New("format key tidak valid (hanya huruf, angka, titik, - dan _; tanpa spasi)")
 	ErrDuplicate = errors.New("key ini sudah terdaftar")
 	ErrFull      = errors.New("maksimal 20 key")
 	ErrNoEnc     = errors.New("MEMORY_KEY belum diset di server; key tidak bisa disimpan terenkripsi")
