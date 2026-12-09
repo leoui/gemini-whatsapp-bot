@@ -104,7 +104,8 @@
     $('s_blocked').value = (s.blocked_numbers || []).join('\n');
     $('s_groups').checked = s.allow_groups; $('s_trigger').value = s.group_trigger || ''; $('s_rate').value = s.rate_per_minute;
     { const pick = $('s_model_pick'), known = [...pick.options].some(o => o.value === s.gemini_model);
-      pick.value = known ? s.gemini_model : 'custom'; $('s_model').value = known ? '' : (s.gemini_model || ''); }
+      pick.value = known ? s.gemini_model : 'custom'; $('s_model').value = known ? '' : (s.gemini_model || '');
+      $('s_model_wrap').hidden = pick.value !== 'custom'; }
     $('h_enabled').checked = h.enabled; $('h_minread').value = h.min_read_ms; $('h_maxread').value = h.max_read_ms;
     $('h_wpm').value = h.typing_wpm; $('h_var').value = h.variance_pct; $('h_pm').value = h.max_per_minute;
     $('h_ph').value = h.max_per_hour; $('h_active').checked = h.active_hours; $('h_start').value = h.active_start; $('h_end').value = h.active_end;
@@ -166,3 +167,7 @@
   if (c.url) $('apiUrl').value = c.url;
   if (c.url && c.token) show(true);
 })();
+
+document.getElementById('s_model_pick').addEventListener('change', e => {
+  document.getElementById('s_model_wrap').hidden = e.target.value !== 'custom';
+});
