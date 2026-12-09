@@ -1,4 +1,4 @@
-.PHONY: build test audit web linux-arm64 linux-amd64 dist
+.PHONY: build test audit web linux-arm64 linux-amd64 dist dist-amd64
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/wabot ./cmd/wabot
 test:
@@ -14,3 +14,5 @@ linux-amd64:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/wabot ./cmd/wabot
 dist: linux-arm64
 	cp deploy/install.sh deploy/wabot.service dist/ && chmod +x dist/install.sh
+dist-amd64: linux-amd64
+	cp deploy/install.sh deploy/wabot.service dist/ \&\& chmod +x dist/install.sh
