@@ -66,3 +66,18 @@ func TestReturnsToPrimaryAfterFallback(t *testing.T) {
 		t.Fatal("configured model changed by fallback")
 	}
 }
+
+func TestEmptyHistoryTurnNotSentEmpty(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`))
+	}))
+	defer srv.Close()
+	g := NewGemini(&http.Client{Transport: rewrite{srv.URL}}, "gemini-4-hydrogen", []config.Secret{"k"})
+	_, err := g.Generate(context.Background(), "", []Turn{{Role: "user", Text: ""}, {Role: "model", Text: "x"}}, "hitung", nil)
+	if err != nil || strings.Contains(body, `"parts":[{}]`) {
+		t.Fatalf("empty part sent: %v %s", err, body)
+	}
+}

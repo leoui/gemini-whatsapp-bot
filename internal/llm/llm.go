@@ -97,14 +97,14 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 		if err == nil {
 			return out, nil
 		}
-		if ctx.Err() != nil || errors.Is(err, ErrEmpty) || errors.Is(err, errBadRequest) {
+		if ctx.Err() != nil || errors.Is(err, ErrEmpty) || errors.Is(err, ErrBadRequest) {
 			return "", err // not a model availability problem
 		}
 	}
 	return "", err
 }
 
-var errBadRequest = errors.New("request rejected by every key")
+var ErrBadRequest = errors.New("request rejected by every key")
 
 func (g *Gemini) generateModel(ctx context.Context, model, system string, history []Turn, prompt string, media []*Media) (string, error) {
 	type part struct {
@@ -117,7 +117,11 @@ func (g *Gemini) generateModel(ctx context.Context, model, system string, histor
 	}
 	var contents []content
 	for _, t := range history {
-		contents = append(contents, content{Role: t.Role, Parts: []part{{Text: t.Text}}})
+		txt := t.Text
+		if strings.TrimSpace(txt) == "" {
+			txt = "(lampiran)" // Gemini rejects empty parts (older stored turns)
+		}
+		contents = append(contents, content{Role: t.Role, Parts: []part{{Text: txt}}})
 	}
 	user := content{Role: "user", Parts: []part{{Text: prompt}}}
 	for _, md := range media { // earlier attachments first, newest last
@@ -197,7 +201,7 @@ func (g *Gemini) generateModel(ctx context.Context, model, system string, histor
 		return buf.String(), nil
 	}
 	if len(rejected) > 0 && lastErr != nil {
-		return "", fmt.Errorf("%w: %v", errBadRequest, lastErr) // every key rejected the request: request problem
+		return "", fmt.Errorf("%w: %v", ErrBadRequest, lastErr) // every key rejected the request: request problem
 	}
 	return "", ErrQuota
 }
@@ -387,8 +391,18 @@ func doJSON(ctx context.Context, h *http.Client, url string, body []byte, hdr ma
 	defer resp.Body.Close()
 	lr := io.LimitReader(resp.Body, maxBody)
 	if resp.StatusCode/100 != 2 {
-		_, _ = io.Copy(io.Discard, lr)
-		return resp.StatusCode, fmt.Errorf("upstream status %d", resp.StatusCode)
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		b, _ := io.ReadAll(io.LimitReader(lr, 4096))
+		_ = json.Unmarshal(b, &e)
+		msg := e.Error.Message
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return resp.StatusCode, fmt.Errorf("upstream status %d: %s", resp.StatusCode, msg)
 	}
 	return resp.StatusCode, json.NewDecoder(lr).Decode(out)
 }

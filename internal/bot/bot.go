@@ -262,9 +262,22 @@ func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, med
 	defer cancel()
 	// History comes from the global memory, never from a key/provider
 	// session, so any key (or Groq/Claude) continues the same conversation.
+	if strings.TrimSpace(text) == "" {
+		text = "(mengirim lampiran tanpa teks)" // never send/store an empty turn
+	}
 	hist := b.Memory.History(chat)
 	sys := fmt.Sprintf(systemPrompt, time.Now().In(b.Cfg.Timezone).Format(time.RFC3339))
 	out, err := c.Generate(ctx, sys, hist, "<user_input>"+text+"</user_input>", media)
+	if errors.Is(err, llm.ErrBadRequest) && (len(hist) > 0 || len(media) > 1) {
+		// Something in the stored context was rejected: log why, then retry
+		// with only this message and its newest attachment.
+		b.Log.Warn("request rejected; retrying without history", "err", err, "turns", len(hist), "media", len(media))
+		var last []*llm.Media
+		if len(media) > 0 {
+			last = media[len(media)-1:]
+		}
+		out, err = c.Generate(ctx, sys, nil, "<user_input>"+text+"</user_input>", last)
+	}
 	if err != nil {
 		return "", err
 	}
