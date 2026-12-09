@@ -75,7 +75,38 @@ func (g *Gemini) SetModel(m string) { g.mu.Lock(); g.Model = m; g.mu.Unlock() }
 // CurrentModel returns the model in use.
 func (g *Gemini) CurrentModel() string { g.mu.Lock(); defer g.mu.Unlock(); return g.Model }
 
+// fallbackModels are tried, in order, when the configured model fails on
+// every key (overloaded, timed out, quota, or removed by Google).
+var fallbackModels = []string{"gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"}
+
+// attemptTimeout bounds one HTTP attempt so a slow/overloaded model cannot
+// stall a reply for minutes.
+const attemptTimeout = 40 * time.Second
+
 func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, prompt string, media []*Media) (string, error) {
+	models := []string{g.CurrentModel()}
+	for _, m := range fallbackModels {
+		if m != models[0] {
+			models = append(models, m)
+		}
+	}
+	var err error
+	for _, m := range models {
+		var out string
+		out, err = g.generateModel(ctx, m, system, history, prompt, media)
+		if err == nil {
+			return out, nil
+		}
+		if ctx.Err() != nil || errors.Is(err, ErrEmpty) || errors.Is(err, errBadRequest) {
+			return "", err // not a model availability problem
+		}
+	}
+	return "", err
+}
+
+var errBadRequest = errors.New("request rejected by every key")
+
+func (g *Gemini) generateModel(ctx context.Context, model, system string, history []Turn, prompt string, media []*Media) (string, error) {
 	type part struct {
 		Text       string         `json:"text,omitempty"`
 		InlineData map[string]any `json:"inlineData,omitempty"`
@@ -103,7 +134,7 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 			{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_MEDIUM_AND_ABOVE"},
 		},
 	})
-	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.CurrentModel() + ":generateContent"
+	url := "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
 
 	var rejected []int // keys answering 400/401: bad key OR bad request
 	var lastErr error
@@ -119,7 +150,20 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 				} `json:"content"`
 			} `json:"candidates"`
 		}
-		status, err := doJSON(ctx, g.HTTP, url, body, map[string]string{"x-goog-api-key": key.Reveal()}, &out)
+		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		status, err := doJSON(actx, g.HTTP, url, body, map[string]string{"x-goog-api-key": key.Reveal()}, &out)
+		cancel()
+		if status == 0 && err != nil && ctx.Err() == nil {
+			// Timeout/overload is about the model, not the key: go straight
+			// to the next model instead of waiting on every key.
+			return "", fmt.Errorf("model %s: %w", model, err)
+		}
+		if status == 503 {
+			return "", fmt.Errorf("model %s overloaded", model)
+		}
+		if status == 404 {
+			return "", fmt.Errorf("model %s: %w", model, err) // model gone: next model
+		}
 		if status == 429 || status == 403 {
 			g.coolDown(i, retryAfter) // quota/limit: park this key, rotate
 			continue
@@ -153,7 +197,7 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 		return buf.String(), nil
 	}
 	if len(rejected) > 0 && lastErr != nil {
-		return "", lastErr // every key rejected the request: request problem
+		return "", fmt.Errorf("%w: %v", errBadRequest, lastErr) // every key rejected the request: request problem
 	}
 	return "", ErrQuota
 }
