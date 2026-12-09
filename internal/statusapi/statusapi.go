@@ -19,6 +19,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"image"
+	"image/color"
 	"image/png"
 	"net"
 	"net/http"
@@ -179,9 +181,8 @@ func New(addr string, d Deps) *http.Server {
 			http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
 			return
 		}
-		c.Scale = 6
 		var buf bytes.Buffer
-		_ = png.Encode(&buf, c.Image())
+		_ = png.Encode(&buf, qrImage(c, 8, 4))
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(buf.Bytes())
 	})
@@ -310,4 +311,26 @@ func Shutdown(s *http.Server) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = s.Shutdown(ctx)
+}
+
+// qrImage draws the code explicitly (scale px per module, quiet-zone border).
+func qrImage(c *qr.Code, scale, border int) image.Image {
+	n := (c.Size + 2*border) * scale
+	img := image.NewGray(image.Rect(0, 0, n, n))
+	for i := range img.Pix {
+		img.Pix[i] = 0xff
+	}
+	for y := 0; y < c.Size; y++ {
+		for x := 0; x < c.Size; x++ {
+			if !c.Black(x, y) {
+				continue
+			}
+			for dy := 0; dy < scale; dy++ {
+				for dx := 0; dx < scale; dx++ {
+					img.SetGray((x+border)*scale+dx, (y+border)*scale+dy, color.Gray{})
+				}
+			}
+		}
+	}
+	return img
 }
