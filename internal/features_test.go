@@ -260,7 +260,7 @@ func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestSettingsAPI(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{Owners: map[string]bool{"628111222333": true}, Allowed: map[string]bool{"628111222333": true},
-		Blocked: map[string]bool{}, RatePerMinute: 10, Human: config.HumanConfig{Enabled: true, MinReadMS: 1000, MaxReadMS: 5000,
+		Blocked: map[string]bool{}, RatePerMinute: 10, GeminiModel: "gemini-2.5-flash", Human: config.HumanConfig{Enabled: true, MinReadMS: 1000, MaxReadMS: 5000,
 			TypingWPM: 40, VariancePct: 30, MaxPerMinute: 5, MaxPerHour: 60, StartHour: 8, EndHour: 23}}
 	pol := authz.NewPolicy(cfg)
 	st, err := settings.Open(dir, settings.FromConfig(cfg), func(s settings.Settings) { pol.SetLists(s.Allowed, s.Blocked) })
