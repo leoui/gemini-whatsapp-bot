@@ -76,7 +76,7 @@ func TestEmptyHistoryTurnNotSentEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := NewGemini(&http.Client{Transport: rewrite{srv.URL}}, "gemini-4-hydrogen", []config.Secret{"k"})
-	_, err := g.Generate(context.Background(), "", []Turn{{Role: "user", Text: ""}, {Role: "model", Text: "x"}}, "hitung", nil)
+	_, err := g.Generate(context.Background(), "sys", []Turn{{Role: "user", Text: ""}, {Role: "model", Text: "x"}}, "hitung", nil)
 	if err != nil || strings.Contains(body, `"parts":[{}]`) {
 		t.Fatalf("empty part sent: %v %s", err, body)
 	}
