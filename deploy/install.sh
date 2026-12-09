@@ -47,6 +47,10 @@ fi
 
 echo "== 1/6 System packages & automatic security updates"
 export DEBIAN_FRONTEND=noninteractive
+# A cloudflared source left by an earlier failed run must not break apt.
+if [[ -f /etc/apt/sources.list.d/cloudflared.list ]] && ! grep -q cloudflare-public-v2 /etc/apt/sources.list.d/cloudflared.list; then
+  rm -f /etc/apt/sources.list.d/cloudflared.list /usr/share/keyrings/cloudflare-main.gpg
+fi
 apt-get update -qq
 apt-get install -y -qq unattended-upgrades curl ca-certificates file openssl gnupg >/dev/null
 dpkg-reconfigure -f noninteractive unattended-upgrades
