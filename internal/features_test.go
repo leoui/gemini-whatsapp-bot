@@ -4,12 +4,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +27,9 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/groups"
 	"github.com/leoui/gemini-whatsapp-bot/internal/human"
 	"github.com/leoui/gemini-whatsapp-bot/internal/llm"
+	"github.com/leoui/gemini-whatsapp-bot/internal/memory"
 	"github.com/leoui/gemini-whatsapp-bot/internal/scheduler"
+	"github.com/leoui/gemini-whatsapp-bot/internal/settings"
 	"github.com/leoui/gemini-whatsapp-bot/internal/statusapi"
 )
 
@@ -78,7 +83,9 @@ func newBot(t *testing.T, llmOut string) (*bot.Bot, *fakeOut) {
 	sc, _ := scheduler.Open(dir, 5)
 	g, _ := groups.Open(dir, nil)
 	out := &fakeOut{}
-	return &bot.Bot{Cfg: cfg, Policy: authz.NewPolicy(cfg), Limiter: authz.NewLimiter(100), Gemini: fakeLLM{llmOut},
+	mem, _ := memory.Open(dir, nil, 40, 0)
+	t.Cleanup(func() { _ = mem.Close() })
+	return &bot.Bot{Memory: mem, Cfg: cfg, Policy: authz.NewPolicy(cfg), Limiter: authz.NewLimiter(100), Gemini: fakeLLM{llmOut},
 		Files: st, Sched: sc, Groups: g, Out: out, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Started: time.Now()}, out
 }
 
@@ -248,4 +255,108 @@ func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 	u, _ := url.Parse(r.base)
 	req.URL.Scheme, req.URL.Host = u.Scheme, u.Host
 	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestSettingsAPI(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{Owners: map[string]bool{"628111222333": true}, Allowed: map[string]bool{"628111222333": true},
+		Blocked: map[string]bool{}, RatePerMinute: 10, Human: config.HumanConfig{Enabled: true, MinReadMS: 1000, MaxReadMS: 5000,
+			TypingWPM: 40, VariancePct: 30, MaxPerMinute: 5, MaxPerHour: 60, StartHour: 8, EndHour: 23}}
+	pol := authz.NewPolicy(cfg)
+	st, err := settings.Open(dir, settings.FromConfig(cfg), func(s settings.Settings) { pol.SetLists(s.Allowed, s.Blocked) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("a", 40)
+	srv := statusapi.New("127.0.0.1:0", statusapi.Deps{Token: config.Secret(tok), Origins: map[string]bool{}, Settings: st, Owners: 1})
+	put := func(body string) int {
+		r := httptest.NewRequest("PUT", "/api/v1/settings", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	good := `{"allowed_numbers":["+62 811-555-0001"],"blocked_numbers":[],"allow_groups":true,"group_trigger":"","rate_per_minute":10,
+	"human":{"enabled":true,"min_read_ms":500,"max_read_ms":3000,"typing_wpm":50,"variance_pct":20,"max_per_minute":4,"max_per_hour":50,"active_hours":false,"active_start":8,"active_end":23}}`
+	if c := put(good); c != 200 {
+		t.Fatalf("valid settings rejected: %d", c)
+	}
+	if pol.RoleOf("628115550001") != authz.RoleUser || pol.RoleOf("628111222333") != authz.RoleOwner {
+		t.Fatal("settings not applied live (or owner lost)")
+	}
+	for name, bad := range map[string]string{
+		"owner escalation": strings.Replace(good, `"allow_groups"`, `"owners":["628999"],"allow_groups"`, 1),
+		"api key":          strings.Replace(good, `"allow_groups"`, `"gemini_api_key":"x","allow_groups"`, 1),
+		"bad number":       strings.Replace(good, `+62 811-555-0001`, `12`, 1),
+		"zero cap":         strings.Replace(good, `"max_per_minute":4`, `"max_per_minute":0`, 1),
+	} {
+		if c := put(bad); c == 200 {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal("settings not persisted")
+	}
+}
+
+// Memory is global: a rotated key continues the same conversation, a failed
+// attempt does not record anything, and memory survives restart encrypted.
+func TestGlobalMemoryAcrossKeys(t *testing.T) {
+	dir := t.TempDir()
+	key := bytes.Repeat([]byte{9}, 32)
+	mem, err := memory.Open(dir, key, 40, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen [][]llm.Turn
+	srvHits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Contents []struct {
+				Parts []struct{ Text string } `json:"parts"`
+			} `json:"contents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		srvHits++
+		var h []llm.Turn
+		for _, c := range req.Contents {
+			h = append(h, llm.Turn{Text: c.Parts[0].Text})
+		}
+		seen = append(seen, h)
+		if r.Header.Get("x-goog-api-key") == "old" && srvHits > 1 {
+			w.WriteHeader(429) // old key runs out mid-conversation
+			return
+		}
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`))
+	}))
+	defer srv.Close()
+	hc := srv.Client()
+	hc.Transport = rewrite{srv.URL}
+	b, out := newBot(t, "")
+	b.Gemini = llm.NewGemini(hc, "gemini-2.5-flash", []config.Secret{"old", "new"})
+	b.Memory = mem
+	ctx := context.Background()
+	b.Handle(ctx, bot.Message{ID: "1", ChatID: "628111222333@s.whatsapp.net", SenderPhone: "628111222333", Text: "nama saya Budi"})
+	b.Handle(ctx, bot.Message{ID: "2", ChatID: "628111222333@s.whatsapp.net", SenderPhone: "628111222333", Text: "siapa nama saya?"})
+	last := seen[len(seen)-1]
+	if len(last) != 3 || !strings.Contains(last[0].Text, "Budi") {
+		t.Fatalf("new key did not receive old context: %+v", last)
+	}
+	if len(out.log) != 2 {
+		t.Fatalf("expected 2 replies, got %d", len(out.log))
+	}
+	if len(mem.History("628111222333@s.whatsapp.net")) != 4 {
+		t.Fatal("failed attempt on exhausted key must not add turns")
+	}
+	_ = mem.Close()
+	raw, _ := os.ReadFile(filepath.Join(dir, "memory.bin"))
+	if bytes.Contains(raw, []byte("Budi")) {
+		t.Fatal("memory stored in plaintext")
+	}
+	mem2, err := memory.Open(dir, key, 40, 0)
+	if err != nil || len(mem2.History("628111222333@s.whatsapp.net")) != 4 {
+		t.Fatal("memory lost after restart")
+	}
+	_ = mem2.Close()
 }

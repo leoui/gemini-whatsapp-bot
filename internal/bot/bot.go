@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/leoui/gemini-whatsapp-bot/internal/actions"
@@ -25,6 +26,7 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/imagegen"
 	"github.com/leoui/gemini-whatsapp-bot/internal/investor"
 	"github.com/leoui/gemini-whatsapp-bot/internal/llm"
+	"github.com/leoui/gemini-whatsapp-bot/internal/memory"
 	"github.com/leoui/gemini-whatsapp-bot/internal/router"
 	"github.com/leoui/gemini-whatsapp-bot/internal/scheduler"
 )
@@ -40,6 +42,24 @@ type Message struct {
 	Text        string
 	Media       *llm.Media
 	MediaName   string
+}
+
+// GroupSettings can be changed at runtime from the web admin.
+type GroupSettings struct {
+	Allow   bool
+	Trigger string // lower-case literal
+}
+
+func (b *Bot) SetGroupSettings(g GroupSettings) {
+	g.Trigger = strings.ToLower(strings.TrimSpace(g.Trigger))
+	b.groupCfg.Store(&g)
+}
+
+func (b *Bot) groupSettings() GroupSettings {
+	if g := b.groupCfg.Load(); g != nil {
+		return *g
+	}
+	return GroupSettings{Allow: b.Cfg.AllowGroups, Trigger: b.Cfg.GroupTrigger}
 }
 
 type Sender interface {
@@ -67,16 +87,16 @@ type Bot struct {
 	Images   *imagegen.Generator // may be nil
 	Google   *google.Client      // may be nil
 	Human    *human.Behavior     // anti-ban human pacing; nil = off
+	Memory   *memory.Store       // global per-chat memory shared by all keys/providers
 	Log      *slog.Logger
 	Started  time.Time
 
+	groupCfg atomic.Pointer[GroupSettings] // runtime override from web admin
+
 	mu      sync.Mutex
-	history map[string][]llm.Turn // in-memory only; never written to disk in plaintext
 	handled int64
 	denied  int64
 }
-
-const historyTurns = 20
 
 var (
 	remindRe  = regexp.MustCompile(`\[REMIND:([0-9T:\-+Z]{16,25}):([^\]]{1,500})\]`)
@@ -105,14 +125,15 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 	log := b.Log.With("msg_id", m.ID, "sender", maskPhone(m.SenderPhone), "role", role, "group", m.IsGroup)
 
 	if m.IsGroup {
-		if !b.Cfg.AllowGroups {
+		gs := b.groupSettings()
+		if !gs.Allow {
 			return
 		}
-		trig := b.Cfg.GroupTrigger != "" && strings.Contains(strings.ToLower(m.Text), b.Cfg.GroupTrigger)
+		trig := gs.Trigger != "" && strings.Contains(strings.ToLower(m.Text), gs.Trigger)
 		if !m.Mentioned && !trig {
 			return // only respond when summoned
 		}
-		m.Text = stripMentions(removeFold(m.Text, b.Cfg.GroupTrigger))
+		m.Text = stripMentions(removeFold(m.Text, gs.Trigger))
 		if role == authz.RoleOwner && b.groupAdmin(ctx, m) {
 			return
 		}
@@ -175,6 +196,11 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		}
 		b.reply(ctx, m.ChatID, b.healthReport())
 		return
+	case lower == "/reset":
+		b.Memory.Forget(m.ChatID)
+		b.Memory.Forget(m.ChatID + ":invest")
+		b.reply(ctx, m.ChatID, "🧹 Memori percakapan di chat ini sudah dihapus.")
+		return
 	case strings.HasPrefix(lower, "/join ") && !m.IsGroup:
 		if role != authz.RoleOwner {
 			return
@@ -209,24 +235,17 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 }
 
 func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, media *llm.Media) (string, error) {
-	b.mu.Lock()
-	hist := append([]llm.Turn(nil), b.history[chat]...)
-	b.mu.Unlock()
+	// History comes from the global memory, never from a key/provider
+	// session, so any key (or Groq/Claude) continues the same conversation.
+	hist := b.Memory.History(chat)
 	sys := fmt.Sprintf(systemPrompt, time.Now().In(b.Cfg.Timezone).Format(time.RFC3339))
 	out, err := c.Generate(ctx, sys, hist, "<user_input>"+text+"</user_input>", media)
 	if err != nil {
 		return "", err
 	}
-	b.mu.Lock()
-	h := append(b.history[chat], llm.Turn{Role: "user", Text: text}, llm.Turn{Role: "model", Text: out})
-	if len(h) > historyTurns {
-		h = h[len(h)-historyTurns:]
-	}
-	if b.history == nil {
-		b.history = map[string][]llm.Turn{}
-	}
-	b.history[chat] = h
-	b.mu.Unlock()
+	// Recorded only after success: a failed attempt on an exhausted key
+	// neither loses nor duplicates context.
+	b.Memory.Append(chat, llm.Turn{Role: "user", Text: text}, llm.Turn{Role: "model", Text: out})
 	return out, nil
 }
 

@@ -33,9 +33,40 @@
     <img id="qr" alt="QR pairing WhatsApp" hidden>
   </section>
   <section class="card">
-    <h2>Konfigurasi (read-only)</h2>
-    <p class="muted">API key, daftar nomor, dan model diatur lewat environment di server — tidak bisa diubah dari web, sehingga token admin yang bocor tidak bisa mencuri key atau membuka akses.</p>
+    <h2>Ringkasan konfigurasi</h2>
     <dl id="info" class="grid"></dl>
+  </section>
+  <section class="card">
+    <h2>Pengaturan</h2>
+    <p class="muted">Berlaku langsung tanpa restart. API key, nomor owner, dan pengaturan jaringan sengaja hanya bisa diubah di server, supaya token admin yang bocor tidak bisa dipakai untuk mencuri key atau menaikkan akses.</p>
+    <form id="setForm" autocomplete="off">
+      <h3>Akses</h3>
+      <p class="muted" id="ownersNote"></p>
+      <label>Nomor yang diizinkan chat (satu per baris, format 628…)<textarea id="s_allowed" rows="5" spellcheck="false"></textarea></label>
+      <label>Nomor yang diblokir<textarea id="s_blocked" rows="3" spellcheck="false"></textarea></label>
+      <label class="row"><input type="checkbox" id="s_groups"> Izinkan bot di grup (grup tetap harus diaktifkan owner dengan /bot on)</label>
+      <div class="cols">
+        <label>Kata pemicu grup (opsional, selain @mention)<input id="s_trigger" maxlength="32"></label>
+        <label>Batas pesan per pengirim / menit<input id="s_rate" type="number" min="1" max="120"></label>
+      </div>
+      <h3>Perilaku manusia (anti-ban)</h3>
+      <label class="row"><input type="checkbox" id="h_enabled"> Aktifkan (tanda dibaca, delay membaca, indikator mengetik)</label>
+      <div class="cols">
+        <label>Delay baca min (ms)<input id="h_minread" type="number" min="0" max="60000"></label>
+        <label>Delay baca maks (ms)<input id="h_maxread" type="number" min="0" max="60000"></label>
+        <label>Kecepatan mengetik (kata/menit)<input id="h_wpm" type="number" min="5" max="300"></label>
+        <label>Variasi acak (%)<input id="h_var" type="number" min="0" max="90"></label>
+        <label>Maks pesan keluar / menit<input id="h_pm" type="number" min="1" max="60"></label>
+        <label>Maks pesan keluar / jam<input id="h_ph" type="number" min="1" max="1000"></label>
+      </div>
+      <label class="row"><input type="checkbox" id="h_active"> Hanya membalas pada jam aktif</label>
+      <div class="cols">
+        <label>Mulai (jam, 0–23)<input id="h_start" type="number" min="0" max="23"></label>
+        <label>Selesai (jam, 0–24)<input id="h_end" type="number" min="0" max="24"></label>
+      </div>
+      <button type="submit">Simpan pengaturan</button>
+      <p id="setMsg" class="muted" role="status"></p>
+    </form>
   </section>
   <section class="card">
     <h2>Pengingat terjadwal</h2>

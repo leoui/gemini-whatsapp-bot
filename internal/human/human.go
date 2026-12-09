@@ -38,6 +38,7 @@ func Defaults() Config {
 }
 
 type Behavior struct {
+	cmu   sync.RWMutex
 	cfg   Config
 	mu    sync.Mutex
 	sent  []time.Time
@@ -55,12 +56,27 @@ func New(c Config) *Behavior {
 	return &Behavior{cfg: c, now: time.Now, sleep: sleepCtx}
 }
 
-func (b *Behavior) Enabled() bool { return b != nil && b.cfg.Enabled }
+func (b *Behavior) Enabled() bool { return b != nil && b.c().Enabled }
+
+func (b *Behavior) c() Config { b.cmu.RLock(); defer b.cmu.RUnlock(); return b.cfg }
+
+// SetConfig replaces the pacing parameters at runtime (web admin).
+func (b *Behavior) SetConfig(c Config) {
+	if c.TZ == nil {
+		c.TZ = b.c().TZ
+	}
+	if c.TypingWPM <= 0 {
+		c.TypingWPM = 40
+	}
+	b.cmu.Lock()
+	b.cfg = c
+	b.cmu.Unlock()
+}
 
 func words(s string) int { return max(1, len(strings.Fields(s))) }
 
 func (b *Behavior) vary(d time.Duration) time.Duration {
-	f := 1 + (rand.Float64()*2-1)*b.cfg.Variance // #nosec G404 -- timing jitter, not security
+	f := 1 + (rand.Float64()*2-1)*b.c().Variance // #nosec G404 -- timing jitter, not security
 	return time.Duration(float64(d) * f)
 }
 
@@ -70,7 +86,7 @@ func (b *Behavior) ReadDelay(in string) time.Duration {
 		return 0
 	}
 	d := time.Duration(float64(words(in)) / 250 * float64(time.Minute))
-	d = min(max(d, b.cfg.MinRead), b.cfg.MaxRead)
+	d = min(max(d, b.c().MinRead), b.c().MaxRead)
 	return b.vary(d)
 }
 
@@ -87,21 +103,21 @@ func (b *Behavior) TypingDelay(out string) time.Duration {
 	if !b.Enabled() {
 		return 0
 	}
-	d := time.Duration(float64(words(out)) / float64(b.cfg.TypingWPM) * float64(time.Minute))
+	d := time.Duration(float64(words(out)) / float64(b.c().TypingWPM) * float64(time.Minute))
 	d = b.vary(min(d, 15*time.Second))
 	return max(d, 500*time.Millisecond)
 }
 
 // Active reports whether the bot should reply now (active hours).
 func (b *Behavior) Active() bool {
-	if !b.Enabled() || !b.cfg.ActiveHours {
+	if !b.Enabled() || !b.c().ActiveHours {
 		return true
 	}
-	h := b.now().In(b.cfg.TZ).Hour()
-	if b.cfg.StartHour <= b.cfg.EndHour {
-		return h >= b.cfg.StartHour && h < b.cfg.EndHour
+	h := b.now().In(b.c().TZ).Hour()
+	if b.c().StartHour <= b.c().EndHour {
+		return h >= b.c().StartHour && h < b.c().EndHour
 	}
-	return h >= b.cfg.StartHour || h < b.cfg.EndHour
+	return h >= b.c().StartHour || h < b.c().EndHour
 }
 
 // WaitSlot blocks until sending one more message stays within the
@@ -139,10 +155,10 @@ func (b *Behavior) reserve() time.Duration {
 			lastMin = append(lastMin, t)
 		}
 	}
-	if b.cfg.MaxPerMinute > 0 && len(lastMin) >= b.cfg.MaxPerMinute {
+	if b.c().MaxPerMinute > 0 && len(lastMin) >= b.c().MaxPerMinute {
 		return time.Minute - now.Sub(lastMin[0])
 	}
-	if b.cfg.MaxPerHour > 0 && len(b.sent) >= b.cfg.MaxPerHour {
+	if b.c().MaxPerHour > 0 && len(b.sent) >= b.c().MaxPerHour {
 		return time.Hour - now.Sub(b.sent[0])
 	}
 	b.sent = append(b.sent, now)

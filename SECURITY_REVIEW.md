@@ -63,3 +63,9 @@ Sumber: `leoui/gemini-whatsapp-bot` @ `234823e` (Node.js/Electron, ±7.700 baris
 **Web app access**: `https://botkita.pages.dev` (and all preview URLs) is behind Cloudflare Access: owner e-mail login **and** source IP `108.61.75.9/32`. The admin API additionally enforces `ADMIN_ALLOWED_IPS` before checking the bearer token.
 
 **Repository hygiene**: `yf_cookie.txt` (a live Yahoo session cookie) was purged from the entire git history. The cookie must still be considered compromised — sign out of all Yahoo sessions to revoke it.
+
+## 7. Update — web settings and global memory
+
+**Settings page** (`PUT /api/v1/settings`): allowed/blocked numbers, group switch and trigger, per-sender rate, and all human-pacing parameters. Changes apply live and are persisted to `settings.json` (0600). Server-side validation covers E.164 numbers, ranges, and unknown JSON fields (rejected, so a request cannot smuggle `owners` or keys). Each change writes an audit log line with the client IP. **Not editable from the web:** API keys and secrets, `OWNER_NUMBERS`, and network/CORS/IP settings. A leaked admin token therefore cannot steal keys or escalate to owner.
+
+**Global memory** (`internal/memory`): per-chat history is owned by the bot, not by an API key or provider. Every Gemini key, Groq and Claude see the same history, so rotating to a fresh key continues the conversation. Turns are recorded only after a successful reply, so a failed attempt on an exhausted key neither loses nor duplicates context. History persists across restarts in `memory.bin`, encrypted with AES-256-GCM (`MEMORY_KEY`), with a turn limit, a TTL, and LRU eviction. `/reset` clears a chat's memory.

@@ -13,7 +13,7 @@
     const { url, token } = cfg();
     const res = await fetch(url + path, {
       ...opts,
-      headers: { Authorization: 'Bearer ' + token },
+      headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token },
       credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     });
     if (res.status === 401) { logout('Token ditolak.'); throw new Error('unauthorized'); }
@@ -94,12 +94,53 @@
     }
   }
 
+  const lines = (id) => $(id).value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+  const num = (id) => parseInt($(id).value, 10);
+
+  function fillSettings(r) {
+    const s = r.settings, h = s.human;
+    $('ownersNote').textContent = r.owners + ' nomor owner diatur lewat OWNER_NUMBERS di server (selalu diizinkan).';
+    $('s_allowed').value = (s.allowed_numbers || []).join('\n');
+    $('s_blocked').value = (s.blocked_numbers || []).join('\n');
+    $('s_groups').checked = s.allow_groups; $('s_trigger').value = s.group_trigger || ''; $('s_rate').value = s.rate_per_minute;
+    $('h_enabled').checked = h.enabled; $('h_minread').value = h.min_read_ms; $('h_maxread').value = h.max_read_ms;
+    $('h_wpm').value = h.typing_wpm; $('h_var').value = h.variance_pct; $('h_pm').value = h.max_per_minute;
+    $('h_ph').value = h.max_per_hour; $('h_active').checked = h.active_hours; $('h_start').value = h.active_start; $('h_end').value = h.active_end;
+  }
+
+  async function loadSettings() {
+    try { fillSettings(await api('/api/v1/settings').then(r => r.json())); $('setMsg').textContent = ''; }
+    catch (e) { $('setMsg').textContent = 'Gagal memuat pengaturan.'; }
+  }
+
+  $('setForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      allowed_numbers: lines('s_allowed'), blocked_numbers: lines('s_blocked'),
+      allow_groups: $('s_groups').checked, group_trigger: $('s_trigger').value.trim(), rate_per_minute: num('s_rate'),
+      human: { enabled: $('h_enabled').checked, min_read_ms: num('h_minread'), max_read_ms: num('h_maxread'),
+        typing_wpm: num('h_wpm'), variance_pct: num('h_var'), max_per_minute: num('h_pm'), max_per_hour: num('h_ph'),
+        active_hours: $('h_active').checked, active_start: num('h_start'), active_end: num('h_end') },
+    };
+    $('setMsg').textContent = 'Menyimpan…';
+    try {
+      const { url, token } = cfg();
+      const res = await fetch(url + '/api/v1/settings', { method: 'PUT', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) return logout('Token ditolak.');
+      if (!res.ok) { $('setMsg').textContent = 'Ditolak: ' + (data.error || ('HTTP ' + res.status)); return; }
+      fillSettings(data); $('setMsg').textContent = '✅ Tersimpan dan langsung berlaku.'; refresh();
+    } catch (err) { $('setMsg').textContent = 'Gagal menyimpan: ' + err.message; }
+  });
+
   function setConn(on) { const p = $('conn'); p.textContent = on ? 'terhubung' : 'terputus'; p.className = 'pill ' + (on ? 'on' : 'off'); }
 
   function show(dash) {
     $('login').hidden = dash; $('dash').hidden = !dash; $('logout').hidden = !dash;
     clearInterval(timer);
-    if (dash) { refresh(); timer = setInterval(refresh, 10000); }
+    if (dash) { refresh(); loadSettings(); timer = setInterval(refresh, 10000); }
   }
 
   function logout(msg) {

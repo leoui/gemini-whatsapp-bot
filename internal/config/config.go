@@ -58,6 +58,9 @@ type Config struct {
 	DriveFolderID                               string
 	BackupKey                                   []byte // 32 bytes; required for Drive backup
 	BackupEvery                                 time.Duration
+	MemoryKey                                   []byte // encrypts memory.bin; falls back to BackupKey
+	MemoryTurns                                 int
+	MemoryTTL                                   time.Duration
 
 	StatusAddr   string          // default 127.0.0.1:3001
 	StatusToken  Secret          // required if StatusAddr is set
@@ -136,6 +139,20 @@ func Load() (*Config, error) {
 			errs = append(errs, errors.New("BACKUP_KEY must be 64 hex chars (openssl rand -hex 32)"))
 		}
 		c.BackupKey = k
+	}
+	if mk := secret("MEMORY_KEY", &errs); mk != "" {
+		k, err := hex.DecodeString(mk)
+		if err != nil || len(k) != 32 {
+			errs = append(errs, errors.New("MEMORY_KEY must be 64 hex chars (openssl rand -hex 32)"))
+		}
+		c.MemoryKey = k
+	} else {
+		c.MemoryKey = c.BackupKey
+	}
+	c.MemoryTurns = envInt("MEMORY_TURNS", 40, &errs)
+	c.MemoryTTL = time.Duration(envInt("MEMORY_TTL_DAYS", 30, &errs)) * 24 * time.Hour
+	if c.MemoryTurns < 2 || c.MemoryTurns > 400 {
+		errs = append(errs, errors.New("MEMORY_TURNS must be 2-400"))
 	}
 	if c.DriveFolderID != "" && !driveID.MatchString(c.DriveFolderID) {
 		errs = append(errs, errors.New("GOOGLE_DRIVE_FOLDER_ID has invalid characters"))

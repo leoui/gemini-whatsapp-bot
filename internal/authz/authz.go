@@ -24,7 +24,26 @@ const (
 )
 
 type Policy struct {
+	mu                       sync.RWMutex
 	owners, allowed, blocked map[string]bool
+}
+
+// SetLists replaces the allowed and blocked numbers at runtime (web admin).
+// Owners are env-only and always stay allowed.
+func (p *Policy) SetLists(allowed, blocked []string) {
+	a, b := map[string]bool{}, map[string]bool{}
+	for o := range p.owners {
+		a[o] = true
+	}
+	for _, n := range allowed {
+		a[config.NormalizePhone(n)] = true
+	}
+	for _, n := range blocked {
+		b[config.NormalizePhone(n)] = true
+	}
+	p.mu.Lock()
+	p.allowed, p.blocked = a, b
+	p.mu.Unlock()
 }
 
 func NewPolicy(c *config.Config) *Policy {
@@ -34,6 +53,8 @@ func NewPolicy(c *config.Config) *Policy {
 // RoleOf returns the role of a sender phone number (digits only).
 func (p *Policy) RoleOf(phone string) Role {
 	phone = config.NormalizePhone(phone)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	switch {
 	case phone == "" || p.blocked[phone]:
 		return RoleNone
@@ -45,13 +66,19 @@ func (p *Policy) RoleOf(phone string) Role {
 	return RoleNone
 }
 
-func (p *Policy) IsBlocked(phone string) bool { return p.blocked[config.NormalizePhone(phone)] }
+func (p *Policy) IsBlocked(phone string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.blocked[config.NormalizePhone(phone)]
+}
 
 // IsAllowedTarget reports whether the bot may send outbound messages to phone.
 // Outbound messaging is restricted to known contacts to prevent the bot from
 // being used as a spam / impersonation relay.
 func (p *Policy) IsAllowedTarget(phone string) bool {
 	phone = config.NormalizePhone(phone)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return phone != "" && !p.blocked[phone] && p.allowed[phone]
 }
 
@@ -72,6 +99,13 @@ type bucket struct {
 func NewLimiter(perMinute int) *Limiter {
 	l := &Limiter{rate: float64(perMinute) / 60, burst: float64(perMinute), b: map[string]*bucket{}, now: time.Now}
 	return l
+}
+
+// SetRate changes the per-key rate at runtime.
+func (l *Limiter) SetRate(perMinute int) {
+	l.mu.Lock()
+	l.rate, l.burst = float64(perMinute)/60, float64(perMinute)
+	l.mu.Unlock()
 }
 
 func (l *Limiter) Allow(key string) bool {

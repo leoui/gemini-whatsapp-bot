@@ -32,6 +32,7 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/config"
 	"github.com/leoui/gemini-whatsapp-bot/internal/groups"
 	"github.com/leoui/gemini-whatsapp-bot/internal/scheduler"
+	"github.com/leoui/gemini-whatsapp-bot/internal/settings"
 )
 
 type Deps struct {
@@ -46,6 +47,9 @@ type Deps struct {
 	// AllowedNets restricts the admin API to these client networks (e.g. the
 	// operator's VPN egress IP). Empty = no IP restriction.
 	AllowedNets []netip.Prefix
+	Settings    *settings.Store
+	Owners      int // count only; owner numbers are env-only
+	Audit       func(action string, kv ...any)
 }
 
 // Pairing holds the current QR code (if the device is not linked yet).
@@ -128,6 +132,34 @@ func New(addr string, d Deps) *http.Server {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	api.HandleFunc("GET /api/v1/settings", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"settings": d.Settings.Get(), "owners": d.Owners})
+	})
+	api.HandleFunc("PUT /api/v1/settings", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, `{"error":"content-type must be application/json"}`, http.StatusUnsupportedMediaType)
+			return
+		}
+		var in settings.Settings
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+			return
+		}
+		before := d.Settings.Get()
+		out, err := d.Settings.Update(in)
+		if err != nil {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			writeJSON(w, map[string]string{"error": err.Error()})
+			return
+		}
+		if d.Audit != nil {
+			d.Audit("settings_updated", "ip", clientIP(r), "allowed", len(out.Allowed), "allowed_before", len(before.Allowed),
+				"blocked", len(out.Blocked), "human", out.Human.Enabled, "groups", out.AllowGroups)
+		}
+		writeJSON(w, map[string]any{"settings": out, "owners": d.Owners})
+	})
 	api.HandleFunc("GET /api/v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
 		code, linked := d.Pairing.get()
 		writeJSON(w, map[string]any{"linked": linked, "has_qr": code != ""})
@@ -149,7 +181,7 @@ func New(addr string, d Deps) *http.Server {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(buf.Bytes())
 	})
-	mux.Handle("/api/", ipAllow(d.AllowedNets, auth(d.Token, http.MaxBytesHandler(api, 4<<10))))
+	mux.Handle("/api/", ipAllow(d.AllowedNets, auth(d.Token, http.MaxBytesHandler(api, 32<<10))))
 
 	return &http.Server{
 		Addr:              addr,
@@ -232,8 +264,8 @@ func cors(origins map[string]bool, next http.Handler) http.Handler {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", o)
 			h.Set("Vary", "Origin")
-			h.Set("Access-Control-Allow-Headers", "Authorization")
-			h.Set("Access-Control-Allow-Methods", "GET, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Allow-Methods", "GET, PUT, DELETE")
 			h.Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
