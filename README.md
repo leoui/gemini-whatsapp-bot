@@ -4,7 +4,8 @@ Versi 4 adalah penulisan ulang total dalam Go dari bot Node.js sebelumnya, denga
 Detail temuan dan perbaikan ada di [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
 ## Fitur
-- Chat AI: Gemini (rotasi key), Groq untuk pesan ringan, Claude untuk `/cl` (khusus owner)
+- Pola perilaku manusia anti-ban: tanda dibaca, delay membaca, indikator "mengetik…", jitter acak, batas 5 pesan/menit dan 60/jam, jam aktif opsional
+- Chat AI: Gemini (beberapa key, rotasi otomatis saat kuota habis), Groq untuk pesan ringan, Claude untuk `/cl` (khusus owner)
 - Grup WhatsApp: undang bot ke grup, lalu owner mengirim `@bot /bot on` di grup itu, atau `/join <link undangan>` lewat DM. Member memanggil bot dengan @mention atau dengan membalas pesan bot.
 - Membuat file XLSX, PDF, PPTX, CSV, TXT, MD, HTML, JSON
 - Membuat gambar (Pollinations, dengan Google Imagen sebagai cadangan)

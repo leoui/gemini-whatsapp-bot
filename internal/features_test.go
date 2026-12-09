@@ -6,8 +6,10 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/gen"
 	"github.com/leoui/gemini-whatsapp-bot/internal/google"
 	"github.com/leoui/gemini-whatsapp-bot/internal/groups"
+	"github.com/leoui/gemini-whatsapp-bot/internal/human"
 	"github.com/leoui/gemini-whatsapp-bot/internal/llm"
 	"github.com/leoui/gemini-whatsapp-bot/internal/scheduler"
 	"github.com/leoui/gemini-whatsapp-bot/internal/statusapi"
@@ -55,6 +58,8 @@ func (f *fakeOut) ReplyMention(_ context.Context, chat, _, sender, _, text strin
 	f.add(sent{"mention", chat, text, sender})
 	return nil
 }
+func (f *fakeOut) MarkRead(context.Context, string, string, string)  {}
+func (f *fakeOut) Typing(context.Context, string, bool)              {}
 func (f *fakeOut) JoinGroup(context.Context, string) (string, error) { return "", nil }
 
 const grp = "120363000000000001@g.us"
@@ -180,4 +185,67 @@ func TestAdminIPAllowlist(t *testing.T) {
 			t.Errorf("%s: got %d want %d", ip, w.Code, want)
 		}
 	}
+}
+
+func TestHumanBehavior(t *testing.T) {
+	h := human.New(human.Config{Enabled: true, MinRead: time.Second, MaxRead: 5 * time.Second, TypingWPM: 40,
+		Variance: 0.3, MaxPerMinute: 2, MaxPerHour: 60})
+	for range 50 {
+		if d := h.ReadDelay("halo"); d < 700*time.Millisecond || d > 1300*time.Millisecond {
+			t.Fatalf("read delay %v outside 1s±30%%", d)
+		}
+		if d := h.TypingDelay(strings.Repeat("kata ", 400)); d > 15*time.Second*13/10 || d < 10*time.Second {
+			t.Fatalf("typing delay %v not capped at ~15s", d)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if h.WaitSlot(ctx) != nil || h.WaitSlot(ctx) != nil {
+		t.Fatal("first two sends should pass")
+	}
+	if h.WaitSlot(ctx) == nil {
+		t.Fatal("3rd send within a minute must wait (cap 2/min)")
+	}
+	if human.New(human.Config{}).Enabled() || human.New(human.Config{}).ReadDelay("x") != 0 {
+		t.Fatal("disabled behavior must add no delay")
+	}
+}
+
+func TestGeminiKeyRotation(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := r.Header.Get("x-goog-api-key")
+		mu.Lock()
+		hits[k]++
+		mu.Unlock()
+		if k == "k1" {
+			w.WriteHeader(429)
+			return
+		}
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`))
+	}))
+	defer srv.Close()
+	hc := srv.Client()
+	hc.Transport = rewrite{srv.URL}
+	g := llm.NewGemini(hc, "gemini-2.5-flash", []config.Secret{"k1", "k2"})
+	for range 3 {
+		if out, err := g.Generate(context.Background(), "", nil, "hi", nil); err != nil || out != "ok" {
+			t.Fatalf("rotation failed: %v", err)
+		}
+	}
+	if hits["k1"] != 1 || hits["k2"] != 3 {
+		t.Fatalf("exhausted key should be parked after one 429, got %v", hits)
+	}
+	if u, n := g.KeyStatus(); u != 1 || n != 2 {
+		t.Fatalf("key status %d/%d", u, n)
+	}
+}
+
+type rewrite struct{ base string }
+
+func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
+	u, _ := url.Parse(r.base)
+	req.URL.Scheme, req.URL.Host = u.Scheme, u.Host
+	return http.DefaultTransport.RoundTrip(req)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/files"
 	"github.com/leoui/gemini-whatsapp-bot/internal/google"
 	"github.com/leoui/gemini-whatsapp-bot/internal/groups"
+	"github.com/leoui/gemini-whatsapp-bot/internal/human"
 	"github.com/leoui/gemini-whatsapp-bot/internal/imagegen"
 	"github.com/leoui/gemini-whatsapp-bot/internal/investor"
 	"github.com/leoui/gemini-whatsapp-bot/internal/llm"
@@ -75,9 +76,10 @@ func run() error {
 		return err
 	}
 	hc := llm.NewHTTPClient(cfg.HTTPTimeout)
+	gem := llm.NewGemini(hc, cfg.GeminiModel, cfg.GeminiKeys)
 	b := &bot.Bot{
 		Cfg: cfg, Policy: authz.NewPolicy(cfg), Limiter: authz.NewLimiter(cfg.RatePerMinute),
-		Gemini: llm.NewGemini(hc, cfg.GeminiModel, cfg.GeminiKeys),
+		Gemini: gem,
 		Files:  store, Sched: sched, Log: log, Started: time.Now(), Groups: grp,
 		Images:   &imagegen.Generator{HTTP: hc, Pollinations: cfg.PollinationsKey, GeminiKeys: cfg.GeminiKeys, ImagenModel: cfg.ImagenModel},
 		Investor: func(ctx context.Context, t string) (*investor.Quote, error) { return investor.FetchQuote(ctx, hc, t) },
@@ -88,6 +90,12 @@ func run() error {
 	if cfg.ClaudeKey != "" {
 		b.Claude = &llm.Claude{HTTP: hc, Model: cfg.ClaudeModel, Key: cfg.ClaudeKey}
 	}
+
+	h := cfg.Human
+	b.Human = human.New(human.Config{Enabled: h.Enabled, MinRead: time.Duration(h.MinReadMS) * time.Millisecond,
+		MaxRead: time.Duration(h.MaxReadMS) * time.Millisecond, TypingWPM: h.TypingWPM, Variance: float64(h.VariancePct) / 100,
+		MaxPerMinute: h.MaxPerMinute, MaxPerHour: h.MaxPerHour, ActiveHours: h.ActiveHours,
+		StartHour: h.StartHour, EndHour: h.EndHour, TZ: cfg.Timezone})
 
 	gc := &google.Client{HTTP: hc, ClientID: cfg.GoogleClientID, Secret: cfg.GoogleSecret, Refresh: cfg.GoogleRefresh,
 		CalendarID: cfg.CalendarID, TZ: cfg.Timezone}
@@ -106,10 +114,10 @@ func run() error {
 		srv := statusapi.New(cfg.StatusAddr, statusapi.Deps{
 			Token: cfg.StatusToken, Origins: cfg.AdminOrigins, Stats: b.Stats, Sched: sched, Pairing: pair, Groups: grp, GroupName: client.GroupName, AllowedNets: cfg.AdminNets,
 			Info: func() map[string]any {
-				return map[string]any{"version": version, "gemini_model": cfg.GeminiModel, "gemini_keys": len(cfg.GeminiKeys),
+				return map[string]any{"version": version, "gemini_model": cfg.GeminiModel, "gemini_keys": len(cfg.GeminiKeys), "gemini_keys_usable": func() int { u, _ := gem.KeyStatus(); return u }(),
 					"groq": cfg.GroqKey != "", "claude": cfg.ClaudeKey != "", "owners": len(cfg.Owners), "allowed": len(cfg.Allowed),
 					"groups": cfg.AllowGroups, "groups_enabled": len(grp.List()), "calendar": b.Google != nil,
-					"drive_backup": b.Google != nil && cfg.BackupKey != nil, "image_gen": cfg.PollinationsKey != "" || len(cfg.GeminiKeys) > 0, "rate_per_minute": cfg.RatePerMinute, "timezone": cfg.Timezone.String()}
+					"drive_backup": b.Google != nil && cfg.BackupKey != nil, "human_behavior": h.Enabled, "max_per_hour": h.MaxPerHour, "image_gen": cfg.PollinationsKey != "" || len(cfg.GeminiKeys) > 0, "rate_per_minute": cfg.RatePerMinute, "timezone": cfg.Timezone.String()}
 			},
 		})
 		go func() {
@@ -121,6 +129,9 @@ func run() error {
 	}
 
 	go sched.Run(ctx, 30*time.Second, func(t scheduler.Task) {
+		if err := b.Human.WaitSlot(ctx); err != nil {
+			return
+		}
 		if err := client.SendToPhone(ctx, t.Target, "⏰ "+t.Message); err != nil {
 			log.Error("reminder send failed", "task", t.ID, "err", err)
 		}

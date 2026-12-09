@@ -21,6 +21,7 @@ import (
 	"github.com/leoui/gemini-whatsapp-bot/internal/gen"
 	"github.com/leoui/gemini-whatsapp-bot/internal/google"
 	"github.com/leoui/gemini-whatsapp-bot/internal/groups"
+	"github.com/leoui/gemini-whatsapp-bot/internal/human"
 	"github.com/leoui/gemini-whatsapp-bot/internal/imagegen"
 	"github.com/leoui/gemini-whatsapp-bot/internal/investor"
 	"github.com/leoui/gemini-whatsapp-bot/internal/llm"
@@ -47,6 +48,8 @@ type Sender interface {
 	SendFile(ctx context.Context, chatID, name, mime string, data []byte, caption string) error
 	ReplyMention(ctx context.Context, chatID, quotedID, senderID, quotedText, text string) error
 	JoinGroup(ctx context.Context, link string) (string, error)
+	MarkRead(ctx context.Context, chatID, senderID, msgID string)
+	Typing(ctx context.Context, chatID string, on bool)
 }
 
 type Bot struct {
@@ -63,6 +66,7 @@ type Bot struct {
 	Groups   *groups.Store
 	Images   *imagegen.Generator // may be nil
 	Google   *google.Client      // may be nil
+	Human    *human.Behavior     // anti-ban human pacing; nil = off
 	Log      *slog.Logger
 	Started  time.Time
 
@@ -132,11 +136,24 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		log.Warn("rate limited")
 		return
 	}
+	if !b.Human.Active() {
+		log.Info("outside active hours; not replying")
+		return
+	}
 	b.count(&b.handled)
 
 	text := actions.Sanitize(m.Text, b.Cfg.MaxPromptChars)
-	ctx, cancel := context.WithTimeout(ctx, b.Cfg.HTTPTimeout+10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, b.Cfg.HTTPTimeout+3*time.Minute) // room for human pacing
 	defer cancel()
+
+	// Human pacing: read receipt, reading time, thinking pause, then "typing…"
+	// while the model works.
+	if b.Human.Enabled() {
+		b.Out.MarkRead(ctx, m.ChatID, m.SenderID, m.ID)
+		_ = b.Human.Sleep(ctx, b.Human.ReadDelay(m.Text)+b.Human.ThinkingPause())
+		b.Out.Typing(ctx, m.ChatID, true)
+		defer b.Out.Typing(context.WithoutCancel(ctx), m.ChatID, false)
+	}
 
 	if m.Media != nil {
 		if int64(len(m.Media.Data)) > b.Cfg.MaxMediaBytes || !files.AllowedMIME(m.Media.MIME) {
@@ -238,6 +255,9 @@ func (b *Bot) apply(ctx context.Context, log *slog.Logger, m Message, role authz
 	reply = strings.TrimSpace(remindRe.ReplaceAllString(reply, ""))
 	reply = b.applyMedia(ctx, log, m, role, reply, userText)
 	for _, s := range res.Sends {
+		if !b.pace(ctx, s.Phone+"@s.whatsapp.net", s.Text) {
+			break
+		}
 		if err := b.Out.SendToPhone(ctx, s.Phone, s.Text); err != nil {
 			log.Error("send_to failed", "err", err)
 		} else {
@@ -257,11 +277,17 @@ func (b *Bot) respond(ctx context.Context, m Message, text string) {
 		return
 	}
 	parts := Split(text, 4000)
+	if !b.pace(ctx, m.ChatID, parts[0]) {
+		return
+	}
 	if err := b.Out.ReplyMention(ctx, m.ChatID, m.ID, m.SenderID, clipRunes(m.Text, 200), parts[0]); err != nil {
 		b.Log.Error("send failed", "err", err)
 		return
 	}
 	for _, p := range parts[1:] {
+		if !b.pace(ctx, m.ChatID, p) {
+			return
+		}
 		if err := b.Out.SendText(ctx, m.ChatID, p); err != nil {
 			return
 		}
@@ -313,6 +339,9 @@ func (b *Bot) applyMedia(ctx context.Context, log *slog.Logger, m Message, role 
 			name := "image" + extFor(img.MIME)
 			if _, err := b.Files.Save("generated", name, img.Data); err != nil {
 				log.Warn("image not stored", "err", err)
+			}
+			if !b.pace(ctx, m.ChatID, "image") {
+				return reply
 			}
 			if err := b.Out.SendFile(ctx, m.ChatID, name, img.MIME, img.Data, ""); err != nil {
 				log.Error("image send failed", "err", err)
@@ -383,6 +412,9 @@ func (b *Bot) makeFile(ctx context.Context, m Message, ext, name, userText strin
 	if display == "" || len(display) > 60 {
 		display = "file"
 	}
+	if !b.pace(ctx, m.ChatID, doc.Caption) {
+		return errors.New("outbound cap reached")
+	}
 	return b.Out.SendFile(ctx, m.ChatID, display+ext, gen.MIME[ext], data, actions.Sanitize(doc.Caption, 300))
 }
 
@@ -430,8 +462,26 @@ func (b *Bot) handleInvest(ctx context.Context, m Message, role authz.Role, text
 	b.reply(ctx, m.ChatID, actions.Parse(out, authz.RoleUser, b.Policy).Reply) // no side effects from analysis
 }
 
+// pace shows "typing…" for a length-based time and waits for an outbound
+// slot (per-minute/per-hour caps). Returns false if the send must be skipped.
+func (b *Bot) pace(ctx context.Context, chat, text string) bool {
+	if !b.Human.Enabled() {
+		return true
+	}
+	b.Out.Typing(ctx, chat, true)
+	_ = b.Human.Sleep(ctx, b.Human.TypingDelay(text))
+	if err := b.Human.WaitSlot(ctx); err != nil {
+		b.Log.Warn("outbound cap reached; message skipped")
+		return false
+	}
+	return true
+}
+
 func (b *Bot) reply(ctx context.Context, chat, text string) {
 	for _, part := range Split(text, 4000) {
+		if !b.pace(ctx, chat, part) {
+			return
+		}
 		if err := b.Out.SendText(ctx, chat, part); err != nil {
 			b.Log.Error("send failed", "err", err)
 			return

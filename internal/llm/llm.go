@@ -58,6 +58,7 @@ type Gemini struct {
 	keys  []config.Secret
 	mu    sync.Mutex
 	idx   int
+	cool  map[int]time.Time // key index → usable again after
 }
 
 func NewGemini(h *http.Client, model string, keys []config.Secret) *Gemini {
@@ -93,7 +94,10 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.Model + ":generateContent"
 
 	for attempt := 0; attempt < len(g.keys); attempt++ {
-		key := g.nextKey(attempt > 0)
+		i, key, ok := g.pick()
+		if !ok {
+			break // every key is cooling down
+		}
 		var out struct {
 			Candidates []struct {
 				Content struct {
@@ -102,8 +106,12 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 			} `json:"candidates"`
 		}
 		status, err := doJSON(ctx, g.HTTP, url, body, map[string]string{"x-goog-api-key": key.Reveal()}, &out)
-		if status == 429 || status == 403 || status >= 500 {
-			continue // rotate key
+		if status == 429 || status == 403 {
+			g.coolDown(i, retryAfter) // quota/limit: park this key, rotate
+			continue
+		}
+		if status >= 500 {
+			continue
 		}
 		if err != nil {
 			return "", err
@@ -119,13 +127,49 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 	return "", ErrQuota
 }
 
-func (g *Gemini) nextKey(rotate bool) config.Secret {
+// retryAfter is how long a key that hit its quota is skipped before it is
+// tried again (free-tier per-minute limits reset within a minute; daily
+// quotas are retried periodically).
+const retryAfter = 2 * time.Minute
+
+// pick returns the current key if usable, otherwise rotates to the next key
+// that is not cooling down.
+func (g *Gemini) pick() (int, config.Secret, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if rotate {
-		g.idx = (g.idx + 1) % len(g.keys)
+	now := time.Now()
+	for n := 0; n < len(g.keys); n++ {
+		i := (g.idx + n) % len(g.keys)
+		if until, ok := g.cool[i]; !ok || now.After(until) {
+			delete(g.cool, i)
+			g.idx = i
+			return i, g.keys[i], true
+		}
 	}
-	return g.keys[g.idx]
+	return 0, "", false
+}
+
+func (g *Gemini) coolDown(i int, d time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.cool == nil {
+		g.cool = map[int]time.Time{}
+	}
+	g.cool[i] = time.Now().Add(d)
+	g.idx = (i + 1) % len(g.keys)
+}
+
+// KeyStatus reports how many keys are usable right now (for the admin app).
+func (g *Gemini) KeyStatus() (usable, total int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	for i := range g.keys {
+		if until, ok := g.cool[i]; !ok || now.After(until) {
+			usable++
+		}
+	}
+	return usable, len(g.keys)
 }
 
 // ---------- OpenAI-compatible (Groq) ----------

@@ -80,6 +80,9 @@ func (c *Client) Run(ctx context.Context, b *bot.Bot, pair *statusapi.Pairing) e
 			default:
 				c.log.Warn("worker pool saturated; message dropped")
 			}
+		case *events.Connected:
+			// Typing indicators are only shown while we are "available".
+			_ = c.cli.SendPresence(ctx, types.PresenceAvailable)
 		case *events.PairSuccess:
 			pair.SetLinked(true)
 		case *events.JoinedGroup:
@@ -274,6 +277,29 @@ func (c *Client) GroupName(ctx context.Context, chatID string) string {
 }
 
 var inviteCode = regexp.MustCompile(`^[A-Za-z0-9]{10,40}$`)
+
+// MarkRead sends a read receipt (blue ticks), as a human reading would.
+func (c *Client) MarkRead(ctx context.Context, chatID, senderID, msgID string) {
+	chat, err := types.ParseJID(chatID)
+	if err != nil {
+		return
+	}
+	sender, _ := types.ParseJID(senderID)
+	_ = c.cli.MarkRead(ctx, []types.MessageID{msgID}, time.Now(), chat, sender)
+}
+
+// Typing toggles the "typing…" indicator.
+func (c *Client) Typing(ctx context.Context, chatID string, on bool) {
+	chat, err := types.ParseJID(chatID)
+	if err != nil {
+		return
+	}
+	st := types.ChatPresencePaused
+	if on {
+		st = types.ChatPresenceComposing
+	}
+	_ = c.cli.SendChatPresence(ctx, chat, st, types.ChatPresenceMediaText)
+}
 
 func (c *Client) SendToPhone(ctx context.Context, phone, text string) error {
 	return c.SendText(ctx, types.NewJID(phone, types.DefaultUserServer).String(), text)

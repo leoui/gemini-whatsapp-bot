@@ -57,7 +57,8 @@ Sumber: `leoui/gemini-whatsapp-bot` @ `234823e` (Node.js/Electron, ±7.700 baris
 | Image generation | `internal/imagegen` | Pollinations key in header (original leaked it in URL), Imagen fallback, magic-byte check, 10 MB cap. |
 | Google Calendar | `internal/google` | Owner only; `calendar.events` scope; refresh token from `*_FILE` secret; no OAuth flow or token file inside the bot. |
 | Google Drive backup | `internal/google`, `cmd/wabot` | `drive.file` scope; AES-256-GCM encrypted; reminders + group list only, never the WhatsApp session or keys. |
-| humanBehavior (fake typing delays) | not ported | Not a security feature; adds latency. |
+| humanBehavior (anti-ban pacing) | `internal/human` | Read receipt, length-based reading delay, 0.5–2 s thinking pause, "typing…" indicator sized by WPM (max 15 s), ±30 % jitter, global caps 5/min and 60/hour (messages wait, never burst), optional active hours. Applies to replies, files, images, SEND_TO and reminders. `HUMAN_*` env. |
+| Gemini multi-key rotation | `internal/llm` | Comma-separated `GEMINI_API_KEY(_FILE)`. A key that returns 429/403 is parked for 2 min and the next key is used; the request fails only when all keys are parked. Usable-key count shown in the admin app. |
 
 **Web app access**: `https://botkita.pages.dev` (and all preview URLs) is behind Cloudflare Access: owner e-mail login **and** source IP `108.61.75.9/32`. The admin API additionally enforces `ADMIN_ALLOWED_IPS` before checking the bearer token.
 

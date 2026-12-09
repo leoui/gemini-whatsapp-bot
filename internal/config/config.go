@@ -64,6 +64,8 @@ type Config struct {
 	AdminOrigins map[string]bool // CORS allowlist for the web app
 	AdminNets    []netip.Prefix  // ADMIN_ALLOWED_IPS: client IPs/CIDRs allowed to use the admin API
 
+	Human HumanConfig
+
 	RatePerMinute   int
 	MaxMediaBytes   int64
 	MaxPromptChars  int
@@ -175,6 +177,18 @@ func Load() (*Config, error) {
 		}
 		c.AdminNets = append(c.AdminNets, p.Masked())
 	}
+	c.Human = HumanConfig{
+		Enabled:   env("HUMAN_BEHAVIOR", "true") == "true",
+		MinReadMS: envInt("HUMAN_MIN_READ_MS", 1000, &errs), MaxReadMS: envInt("HUMAN_MAX_READ_MS", 5000, &errs),
+		TypingWPM: envInt("HUMAN_TYPING_WPM", 40, &errs), VariancePct: envInt("HUMAN_VARIANCE_PCT", 30, &errs),
+		MaxPerMinute: envInt("HUMAN_MAX_PER_MINUTE", 5, &errs), MaxPerHour: envInt("HUMAN_MAX_PER_HOUR", 60, &errs),
+		ActiveHours: env("HUMAN_ACTIVE_HOURS", "false") == "true",
+		StartHour:   envInt("HUMAN_ACTIVE_START", 8, &errs), EndHour: envInt("HUMAN_ACTIVE_END", 23, &errs),
+	}
+	if h := c.Human; h.MinReadMS < 0 || h.MaxReadMS < h.MinReadMS || h.TypingWPM < 5 || h.VariancePct < 0 || h.VariancePct > 90 ||
+		h.MaxPerMinute < 1 || h.MaxPerHour < h.MaxPerMinute || h.StartHour < 0 || h.StartHour > 23 || h.EndHour < 0 || h.EndHour > 24 {
+		errs = append(errs, errors.New("HUMAN_* settings out of range"))
+	}
 	c.Owners = phoneSet("OWNER_NUMBERS", &errs)
 	c.Allowed = phoneSet("ALLOWED_NUMBERS", &errs)
 	c.Blocked = phoneSet("BLOCKED_NUMBERS", &errs)
@@ -201,6 +215,17 @@ func Load() (*Config, error) {
 		errs = append(errs, errors.New("numeric limits out of range"))
 	}
 	return c, errors.Join(errs...)
+}
+
+// HumanConfig controls anti-ban human pacing (HUMAN_* env).
+type HumanConfig struct {
+	Enabled                  bool
+	MinReadMS, MaxReadMS     int
+	TypingWPM                int
+	VariancePct              int
+	MaxPerMinute, MaxPerHour int
+	ActiveHours              bool
+	StartHour, EndHour       int
 }
 
 // NormalizePhone strips everything but digits (accepts "+62 812-..." forms).
