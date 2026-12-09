@@ -17,4 +17,4 @@ linux-amd64:
 dist: linux-arm64
 	cp deploy/install.sh deploy/wabot.service dist/ && chmod +x dist/install.sh
 dist-amd64: linux-amd64
-	cp deploy/install.sh deploy/wabot.service dist/ \&\& chmod +x dist/install.sh
+	cp deploy/install.sh deploy/wabot.service dist/ && chmod +x dist/install.sh
