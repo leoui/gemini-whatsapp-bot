@@ -242,6 +242,7 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 	if router.Classify(text, len(media) > 0) == router.Groq && b.Groq != nil {
 		client = b.Groq
 	}
+	ctx, usedKey := llm.WithUsedKey(ctx)
 	out, err := b.generate(ctx, client, m.ChatID, text, media)
 	if err != nil && client != b.Gemini {
 		out, err = b.generate(ctx, b.Gemini, m.ChatID, text, media) // fallback
@@ -254,8 +255,11 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		b.reply(rctx, m.ChatID, "Duh, AI-nya lagi lemot banget nih dari Google 😅 Coba kirim ulang sebentar lagi ya.")
 		return
 	}
+	if *usedKey > 0 {
+		out = strings.TrimRight(out, " \n") + fmt.Sprintf(" (%d)", *usedKey) // which Gemini key answered
+	}
 	b.apply(ctx, log, m, role, out, text)
-	log.Info("replied", "chars", len(out), "media", len(media))
+	log.Info("replied", "key", *usedKey, "chars", len(out), "media", len(media))
 }
 
 // llmBudget caps one reply's model calls (all fallbacks together).

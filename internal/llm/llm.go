@@ -75,6 +75,15 @@ func (g *Gemini) SetModel(m string) { g.mu.Lock(); g.Model = m; g.mu.Unlock() }
 // CurrentModel returns the model in use.
 func (g *Gemini) CurrentModel() string { g.mu.Lock(); defer g.mu.Unlock(); return g.Model }
 
+type usedKeyCtx struct{}
+
+// WithUsedKey returns a context in which Gemini records the 1-based number of
+// the key that produced the answer (same order as the admin key list).
+func WithUsedKey(ctx context.Context) (context.Context, *int) {
+	n := new(int)
+	return context.WithValue(ctx, usedKeyCtx{}, n), n
+}
+
 // fallbackModels are tried, in order, when the configured model fails on
 // every key (overloaded, timed out, quota, or removed by Google).
 var fallbackModels = []string{"gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"}
@@ -194,6 +203,9 @@ func (g *Gemini) generateModel(ctx context.Context, model, system string, histor
 		}
 		for _, r := range rejected {
 			g.coolDown(r, badKeyPark) // another key worked: these keys are bad
+		}
+		if p, ok := ctx.Value(usedKeyCtx{}).(*int); ok {
+			*p = i + 1
 		}
 		if strings.TrimSpace(buf.String()) == "" {
 			return "", ErrEmpty

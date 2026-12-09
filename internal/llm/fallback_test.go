@@ -81,3 +81,20 @@ func TestEmptyHistoryTurnNotSentEmpty(t *testing.T) {
 		t.Fatalf("empty part sent: %v %s", err, body)
 	}
 }
+
+func TestUsedKeyReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.Header.Get("x-goog-api-key") == "k1" {
+			w.WriteHeader(429)
+			return
+		}
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`))
+	}))
+	defer srv.Close()
+	g := NewGemini(&http.Client{Transport: rewrite{srv.URL}}, "gemini-4-hydrogen", []config.Secret{"k1", "k2"})
+	ctx, n := WithUsedKey(context.Background())
+	if _, err := g.Generate(ctx, "s", nil, "hi", nil); err != nil || *n != 2 {
+		t.Fatalf("want key 2, got %d %v", *n, err)
+	}
+}
