@@ -71,8 +71,8 @@ put_secret() { # name prompt required
   if [[ -f "/etc/wabot/creds/$name.cred" ]]; then echo "  $name: already set (kept)"; CREDS+=("$name"); return; fi
   read -r -s -p "  $prompt: " val; echo
   if [[ -z "$val" ]]; then
-    [[ "$required" == yes ]] && die "$name is required"
-    return
+    if [[ "$required" == yes ]]; then die "$name is required"; fi
+    return 0
   fi
   printf '%s' "$val" | systemd-creds encrypt --name="$name" - "/etc/wabot/creds/$name.cred"
   CREDS+=("$name")
@@ -91,8 +91,9 @@ gen_secret() { # name: random 32-byte hex, shown once for the operator
   local v; v="$(openssl rand -hex 32)"
   printf '%s' "$v" | systemd-creds encrypt --name="$name" - "/etc/wabot/creds/$name.cred"
   CREDS+=("$name")
-  [[ "$name" == status_token ]] && echo "  >>> ADMIN TOKEN (save it in your password manager, shown once): $v"
-  [[ "$name" == memory_key ]] && echo "  >>> MEMORY/BACKUP KEY (save it; needed to read backups): $v"
+  if [[ "$name" == status_token ]]; then echo "  >>> ADMIN TOKEN (save it in your password manager, shown once): $v"; fi
+  if [[ "$name" == memory_key ]]; then echo "  >>> MEMORY/BACKUP KEY (save it; needed to read backups): $v"; fi
+  return 0
 }
 gen_secret status_token
 gen_secret memory_key
