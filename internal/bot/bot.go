@@ -168,7 +168,9 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 	b.count(&b.handled)
 
 	text := actions.Sanitize(m.Text, b.Cfg.MaxPromptChars)
-	ctx, cancel := context.WithTimeout(ctx, b.Cfg.HTTPTimeout+3*time.Minute) // room for human pacing
+	// Budget: LLM (incl. model fallbacks) is capped at llmBudget; the rest is
+	// room for human pacing and sending, so a reply always goes out.
+	ctx, cancel := context.WithTimeout(ctx, llmBudget+4*time.Minute)
 	defer cancel()
 
 	// Human pacing: read receipt, reading time, thinking pause, then "typing…"
@@ -243,13 +245,21 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 	}
 	if err != nil {
 		log.Error("llm failed", "err", err)
-		b.reply(ctx, m.ChatID, "Maaf, sedang ada gangguan. Coba lagi sebentar lagi.")
+		// Fresh context: even if the budget ran out, the user still gets an answer.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer rcancel()
+		b.reply(rctx, m.ChatID, "Duh, AI-nya lagi lemot banget nih dari Google 😅 Coba kirim ulang sebentar lagi ya.")
 		return
 	}
 	b.apply(ctx, log, m, role, out, text)
 }
 
+// llmBudget caps one reply's model calls (all fallbacks together).
+const llmBudget = 150 * time.Second
+
 func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, media []*llm.Media) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, llmBudget)
+	defer cancel()
 	// History comes from the global memory, never from a key/provider
 	// session, so any key (or Groq/Claude) continues the same conversation.
 	hist := b.Memory.History(chat)
