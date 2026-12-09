@@ -73,6 +73,7 @@ type Sender interface {
 }
 
 type Bot struct {
+	Recent   RecentMedia // last image/PDF per chat, RAM only
 	Cfg      *config.Config
 	Policy   *authz.Policy
 	Limiter  *authz.Limiter
@@ -203,6 +204,7 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		return
 	case lower == "/reset":
 		b.Memory.Forget(m.ChatID)
+		b.Recent.Forget(m.ChatID)
 		b.Memory.Forget(m.ChatID + ":invest")
 		b.reply(ctx, m.ChatID, "🧹 Memori percakapan di chat ini sudah dihapus.")
 		return
@@ -223,6 +225,11 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		return
 	}
 
+	if m.Media != nil {
+		b.Recent.Put(m.ChatID, m.Media)
+	} else if strings.TrimSpace(text) != "" {
+		m.Media = b.Recent.Get(m.ChatID) // follow-up question about the last image
+	}
 	var client llm.Client = b.Gemini
 	if router.Classify(text, m.Media != nil) == router.Groq && b.Groq != nil {
 		client = b.Groq
@@ -607,4 +614,67 @@ func extFor(mime string) string {
 		return ".pdf"
 	}
 	return ".txt"
+}
+
+// RecentMedia keeps the last image/PDF of each chat in memory (never on disk)
+// for a few minutes, so a follow-up question can refer to it.
+type RecentMedia struct {
+	mu sync.Mutex
+	m  map[string]recentItem
+}
+
+type recentItem struct {
+	media *llm.Media
+	at    time.Time
+}
+
+const (
+	recentTTL = 15 * time.Minute
+	recentMax = 100 // chats
+)
+
+func (r *RecentMedia) Put(chat string, md *llm.Media) {
+	mt := strings.ToLower(md.MIME)
+	if !strings.HasPrefix(mt, "image/") && mt != "application/pdf" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.m == nil {
+		r.m = map[string]recentItem{}
+	}
+	now := time.Now()
+	for k, v := range r.m {
+		if now.Sub(v.at) > recentTTL {
+			delete(r.m, k)
+		}
+	}
+	if len(r.m) >= recentMax {
+		var oldK string
+		var oldT time.Time
+		for k, v := range r.m {
+			if oldK == "" || v.at.Before(oldT) {
+				oldK, oldT = k, v.at
+			}
+		}
+		delete(r.m, oldK)
+	}
+	r.m[chat] = recentItem{md, now}
+}
+
+func (r *RecentMedia) Get(chat string) *llm.Media {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	it, ok := r.m[chat]
+	if !ok || time.Since(it.at) > recentTTL {
+		delete(r.m, chat)
+		return nil
+	}
+	return it.media
+}
+
+func (r *RecentMedia) Forget(chat string) {
+	r.mu.Lock()
+	delete(r.m, chat)
+	r.mu.Unlock()
 }
