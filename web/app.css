@@ -22,3 +22,4 @@ textarea{display:block;width:100%;margin-top:4px;padding:9px 10px;border-radius:
 label.row{display:flex;gap:8px;align-items:center;color:var(--fg)}label.row input{width:auto;margin:0}
 .cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:0 14px}
 code{background:#0c0e12;padding:1px 5px;border-radius:4px}
+.hint{color:#8b949e;font-size:.85em;margin:.3em 0 1em}

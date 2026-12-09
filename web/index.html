@@ -49,6 +49,17 @@
         <label>Kata pemicu grup (opsional, selain @mention)<input id="s_trigger" maxlength="32"></label>
         <label>Batas pesan per pengirim / menit<input id="s_rate" type="number" min="1" max="120"></label>
       </div>
+      <h3>Model AI (Gemini)</h3>
+      <div class="cols">
+        <label>Model<select id="s_model_pick">
+          <option value="gemini-2.5-flash">gemini-2.5-flash — cepat, kuota gratis longgar (disarankan)</option>
+          <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite — paling hemat kuota</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro — lebih pintar, kuota kecil</option>
+          <option value="custom">Lainnya (ketik nama model)…</option>
+        </select></label>
+        <label>Nama model lain (mis. model Gemini 3 dari AI Studio)<input id="s_model" maxlength="64" placeholder="gemini-..."></label>
+      </div>
+      <p class="hint">Semua model ini bisa membaca gambar. Berlaku langsung setelah Simpan.</p>
       <h3>Perilaku manusia (anti-ban)</h3>
       <label class="row"><input type="checkbox" id="h_enabled"> Aktifkan (tanda dibaca, delay membaca, indikator mengetik)</label>
       <div class="cols">

@@ -82,7 +82,7 @@ var (
 	e164          = regexp.MustCompile(`^[1-9][0-9]{6,14}$`)
 	driveID       = regexp.MustCompile(`^[A-Za-z0-9_-]{10,100}$`)
 	modelName     = regexp.MustCompile(`^[a-zA-Z0-9.\-_]{1,64}$`)
-	geminiModelRe = regexp.MustCompile(`^gemini-[0-9a-z.\-]{1,60}$`)
+	GeminiModelRe = regexp.MustCompile(`^gemini-[0-9a-z.\-]{1,60}$`)
 	allowedGemini = map[string]bool{"gemini-2.5-flash": true, "gemini-2.5-pro": true, "gemini-2.0-flash": true}
 )
 
@@ -165,7 +165,7 @@ func Load() (*Config, error) {
 		errs = append(errs, errors.New("IMAGEN_MODEL has invalid characters"))
 	}
 
-	if !allowedGemini[c.GeminiModel] && !geminiModelRe.MatchString(c.GeminiModel) {
+	if !allowedGemini[c.GeminiModel] && !GeminiModelRe.MatchString(c.GeminiModel) {
 		errs = append(errs, fmt.Errorf("GEMINI_MODEL %q not in allowlist", c.GeminiModel))
 	}
 	for name, v := range map[string]string{"GROQ_MODEL": c.GroqModel, "CLAUDE_MODEL": c.ClaudeModel} {

@@ -113,6 +113,7 @@ func run() error {
 	setStore, err := settings.Open(cfg.DataDir, settings.FromConfig(cfg), func(s settings.Settings) {
 		b.Policy.SetLists(s.Allowed, s.Blocked)
 		b.Limiter.SetRate(s.RatePerMinute)
+		gem.SetModel(s.GeminiModel)
 		b.SetGroupSettings(bot.GroupSettings{Allow: s.AllowGroups, Trigger: s.GroupTrigger})
 		hs := s.Human
 		b.Human.SetConfig(human.Config{Enabled: hs.Enabled, MinRead: time.Duration(hs.MinReadMS) * time.Millisecond,

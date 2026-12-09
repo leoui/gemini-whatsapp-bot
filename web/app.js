@@ -103,6 +103,8 @@
     $('s_allowed').value = (s.allowed_numbers || []).join('\n');
     $('s_blocked').value = (s.blocked_numbers || []).join('\n');
     $('s_groups').checked = s.allow_groups; $('s_trigger').value = s.group_trigger || ''; $('s_rate').value = s.rate_per_minute;
+    { const pick = $('s_model_pick'), known = [...pick.options].some(o => o.value === s.gemini_model);
+      pick.value = known ? s.gemini_model : 'custom'; $('s_model').value = known ? '' : (s.gemini_model || ''); }
     $('h_enabled').checked = h.enabled; $('h_minread').value = h.min_read_ms; $('h_maxread').value = h.max_read_ms;
     $('h_wpm').value = h.typing_wpm; $('h_var').value = h.variance_pct; $('h_pm').value = h.max_per_minute;
     $('h_ph').value = h.max_per_hour; $('h_active').checked = h.active_hours; $('h_start').value = h.active_start; $('h_end').value = h.active_end;
@@ -118,6 +120,7 @@
     const body = {
       allowed_numbers: lines('s_allowed'), blocked_numbers: lines('s_blocked'),
       allow_groups: $('s_groups').checked, group_trigger: $('s_trigger').value.trim(), rate_per_minute: num('s_rate'),
+      gemini_model: $('s_model_pick').value === 'custom' ? $('s_model').value.trim() : $('s_model_pick').value,
       human: { enabled: $('h_enabled').checked, min_read_ms: num('h_minread'), max_read_ms: num('h_maxread'),
         typing_wpm: num('h_wpm'), variance_pct: num('h_var'), max_per_minute: num('h_pm'), max_per_hour: num('h_ph'),
         active_hours: $('h_active').checked, active_start: num('h_start'), active_end: num('h_end') },

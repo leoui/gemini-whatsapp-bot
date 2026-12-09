@@ -47,12 +47,13 @@ type Settings struct {
 	GroupTrigger  string   `json:"group_trigger"`
 	RatePerMinute int      `json:"rate_per_minute"` // per sender
 	Human         Human    `json:"human"`
+	GeminiModel   string   `json:"gemini_model"`
 }
 
 // FromConfig builds the initial settings from env configuration.
 func FromConfig(c *config.Config) Settings {
 	s := Settings{AllowGroups: c.AllowGroups, GroupTrigger: c.GroupTrigger, RatePerMinute: c.RatePerMinute,
-		Human: Human(c.Human)}
+		Human: Human(c.Human), GeminiModel: c.GeminiModel}
 	for n := range c.Allowed {
 		if !c.Owners[n] { // owners are implicit; listed separately
 			s.Allowed = append(s.Allowed, n)
@@ -97,6 +98,9 @@ func (s *Settings) Validate() error {
 	if len(s.GroupTrigger) > 0 && (len(s.GroupTrigger) < 3 || len(s.GroupTrigger) > 32) {
 		errs = append(errs, errors.New("group_trigger must be empty or 3-32 characters"))
 	}
+	if !config.GeminiModelRe.MatchString(s.GeminiModel) {
+		errs = append(errs, errors.New("gemini_model must look like gemini-2.5-flash"))
+	}
 	if s.RatePerMinute < 1 || s.RatePerMinute > 120 {
 		errs = append(errs, errors.New("rate_per_minute must be 1-120"))
 	}
@@ -131,7 +135,7 @@ func Open(dir string, defaults Settings, apply func(Settings)) (*Store, error) {
 	b, err := os.ReadFile(st.path) // #nosec G304 -- fixed name inside 0700 data dir
 	switch {
 	case err == nil:
-		var s Settings
+		s := Settings{GeminiModel: defaults.GeminiModel} // older files lack the field
 		if err := json.Unmarshal(b, &s); err != nil {
 			return nil, fmt.Errorf("settings.json: %w", err)
 		}
@@ -150,6 +154,9 @@ func (st *Store) Get() Settings { st.mu.Lock(); defer st.mu.Unlock(); return st.
 
 // Update validates, persists atomically, then applies.
 func (st *Store) Update(s Settings) (Settings, error) {
+	if s.GeminiModel == "" { // client that does not know the field: keep current
+		s.GeminiModel = st.Get().GeminiModel
+	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, err
 	}

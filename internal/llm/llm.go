@@ -69,6 +69,12 @@ func NewGemini(h *http.Client, model string, keys []config.Secret) *Gemini {
 	return &Gemini{HTTP: h, Model: model, keys: keys}
 }
 
+// SetModel switches the model at runtime (from web settings).
+func (g *Gemini) SetModel(m string) { g.mu.Lock(); g.Model = m; g.mu.Unlock() }
+
+// CurrentModel returns the model in use.
+func (g *Gemini) CurrentModel() string { g.mu.Lock(); defer g.mu.Unlock(); return g.Model }
+
 func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, prompt string, media *Media) (string, error) {
 	type part struct {
 		Text       string         `json:"text,omitempty"`
@@ -95,7 +101,7 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 			{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_MEDIUM_AND_ABOVE"},
 		},
 	})
-	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.Model + ":generateContent"
+	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.CurrentModel() + ":generateContent"
 
 	var rejected []int // keys answering 400/401: bad key OR bad request
 	var lastErr error
