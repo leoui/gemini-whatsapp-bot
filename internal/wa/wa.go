@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mdp/qrterminal/v3"
@@ -37,6 +38,7 @@ type Client struct {
 	log      *slog.Logger
 	maxMedia int64
 	sem      chan struct{}
+	inflight sync.WaitGroup
 }
 
 func New(ctx context.Context, dataDir string, maxMedia int64, log *slog.Logger) (*Client, error) {
@@ -61,20 +63,25 @@ func New(ctx context.Context, dataDir string, maxMedia int64, log *slog.Logger) 
 // Run connects (showing a QR on first login) and dispatches messages to b.
 func (c *Client) Run(ctx context.Context, b *bot.Bot, pair *statusapi.Pairing) error {
 	pair.SetLinked(c.cli.Store.ID != nil)
+	// Handlers keep running through a shutdown (restart/update) so a reply
+	// already being typed is still sent; Run waits for them below.
+	work := context.WithoutCancel(ctx)
 	c.cli.AddEventHandler(func(evt any) {
 		switch v := evt.(type) {
 		case *events.Message:
 			select {
 			case c.sem <- struct{}{}:
+				c.inflight.Add(1)
 				go func() {
+					defer c.inflight.Done()
 					defer func() { <-c.sem }()
 					defer func() {
 						if r := recover(); r != nil {
 							c.log.Error("handler panic recovered", "panic", fmt.Sprint(r))
 						}
 					}()
-					if m, ok := c.convert(ctx, v); ok {
-						b.Handle(ctx, m)
+					if m, ok := c.convert(work, v); ok {
+						b.Handle(work, m)
 					}
 				}()
 			default:
@@ -121,6 +128,7 @@ func (c *Client) Run(ctx context.Context, b *bot.Bot, pair *statusapi.Pairing) e
 	}
 	select {
 	case <-ctx.Done():
+		c.drain(100 * time.Second)
 	case <-loggedOut:
 		// The device was unlinked from the phone. Exit non-zero so systemd
 		// restarts the service, which then starts a fresh QR pairing.
@@ -361,4 +369,15 @@ func (c *Client) Typing(ctx context.Context, chatID string, on bool) {
 
 func (c *Client) SendToPhone(ctx context.Context, phone, text string) error {
 	return c.SendText(ctx, types.NewJID(phone, types.DefaultUserServer).String(), text)
+}
+
+// drain waits (bounded) for replies still in progress before disconnecting.
+func (c *Client) drain(max time.Duration) {
+	done := make(chan struct{})
+	go func() { c.inflight.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(max):
+		c.log.Warn("shutdown: some replies did not finish in time")
+	}
 }

@@ -172,6 +172,7 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 	text := actions.Sanitize(m.Text, b.Cfg.MaxPromptChars)
 	// Budget: LLM (incl. model fallbacks) is capped at llmBudget; the rest is
 	// room for human pacing and sending, so a reply always goes out.
+	log.Info("message accepted", "has_media", m.Media != nil, "chars", len(m.Text))
 	ctx, cancel := context.WithTimeout(ctx, llmBudget+4*time.Minute)
 	defer cancel()
 
@@ -254,6 +255,7 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		return
 	}
 	b.apply(ctx, log, m, role, out, text)
+	log.Info("replied", "chars", len(out), "media", len(media))
 }
 
 // llmBudget caps one reply's model calls (all fallbacks together).

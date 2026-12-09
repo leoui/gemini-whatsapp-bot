@@ -12,6 +12,8 @@ EnvironmentFile=/etc/wabot/wabot.env
 ExecStart=/usr/local/bin/wabot
 Restart=on-failure
 RestartSec=5s
+# Let in-progress replies finish on restart/update.
+TimeoutStopSec=120s
 StateDirectory=wabot
 StateDirectoryMode=0700
 UMask=0077
