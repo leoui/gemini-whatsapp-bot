@@ -26,3 +26,21 @@ func TestRecentMedia(t *testing.T) {
 		t.Fatal("forget failed")
 	}
 }
+
+func TestRecentMediaSurvivesRestart(t *testing.T) {
+	p := t.TempDir() + "/recent.bin"
+	key := make([]byte, 32)
+	var a RecentMedia
+	if err := a.Persist(p, key); err != nil {
+		t.Fatal(err)
+	}
+	a.Put("chat", "alice", &llm.Media{MIME: "image/jpeg", Data: []byte("struk")})
+	var b RecentMedia // "restart"
+	if err := b.Persist(p, key); err != nil {
+		t.Fatal(err)
+	}
+	got := b.Get("chat", "alice")
+	if len(got) != 1 || string(got[0].Data) != "struk" {
+		t.Fatalf("not restored: %v", got)
+	}
+}

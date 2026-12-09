@@ -5,9 +5,11 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -276,7 +278,12 @@ func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, med
 		if len(media) > 0 {
 			last = media[len(media)-1:]
 		}
-		out, err = c.Generate(ctx, sys, nil, "<user_input>"+text+"</user_input>", last)
+		// First keep the conversation and drop older attachments; only if
+		// that is rejected too, drop the history.
+		out, err = c.Generate(ctx, sys, hist, "<user_input>"+text+"</user_input>", last)
+		if errors.Is(err, llm.ErrBadRequest) {
+			out, err = c.Generate(ctx, sys, nil, "<user_input>"+text+"</user_input>", last)
+		}
 	}
 	if err != nil {
 		return "", err
@@ -649,6 +656,73 @@ type RecentMedia struct {
 	mu    sync.Mutex
 	m     map[string][]recentItem
 	bytes int
+	path  string // optional encrypted persistence (survives restarts)
+	key   []byte
+}
+
+type savedItem struct {
+	K    string    `json:"k"`
+	MIME string    `json:"m"`
+	Data []byte    `json:"d"`
+	At   time.Time `json:"t"`
+}
+
+// Persist makes RecentMedia survive restarts: stored AES-GCM encrypted with
+// key (MEMORY_KEY) at path, mode 0600. Without a key nothing is written.
+func (r *RecentMedia) Persist(path string, key []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if key == nil {
+		return nil
+	}
+	r.path, r.key = path, key
+	b, err := os.ReadFile(path) // #nosec G304 -- fixed name inside 0700 data dir
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	p, err := google.Decrypt(key, b)
+	if err != nil {
+		_ = os.Remove(path)
+		return errors.New("recent media unreadable; discarded")
+	}
+	var items []savedItem
+	if err := json.Unmarshal(p, &items); err != nil {
+		return err
+	}
+	r.m = map[string][]recentItem{}
+	for _, it := range items {
+		r.m[it.K] = append(r.m[it.K], recentItem{&llm.Media{MIME: it.MIME, Data: it.Data}, it.At})
+		r.bytes += len(it.Data)
+	}
+	r.expire()
+	return nil
+}
+
+func (r *RecentMedia) save() { // caller holds r.mu
+	if r.path == "" {
+		return
+	}
+	var items []savedItem
+	for k, l := range r.m {
+		for _, it := range l {
+			items = append(items, savedItem{k, it.media.MIME, it.media.Data, it.at})
+		}
+	}
+	p, err := json.Marshal(items)
+	if err != nil {
+		return
+	}
+	c, err := google.Encrypt(r.key, p)
+	if err != nil {
+		return
+	}
+	tmp := r.path + ".tmp"
+	if os.WriteFile(tmp, c, 0o600) == nil {
+		_ = os.Rename(tmp, r.path)
+	}
 }
 
 type recentItem struct {
@@ -699,6 +773,7 @@ func (r *RecentMedia) Put(chat, sender string, md *llm.Media) {
 			delete(r.m, ok)
 		}
 	}
+	r.save()
 }
 
 func (r *RecentMedia) expire() {
@@ -744,4 +819,5 @@ func (r *RecentMedia) Forget(chat string) {
 			delete(r.m, k)
 		}
 	}
+	r.save()
 }

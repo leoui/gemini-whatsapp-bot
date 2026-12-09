@@ -105,6 +105,9 @@ func run() error {
 		Images:   &imagegen.Generator{HTTP: hc, Pollinations: cfg.PollinationsKey, GeminiKeys: cfg.GeminiKeys, ImagenModel: cfg.ImagenModel},
 		Investor: func(ctx context.Context, t string) (*investor.Quote, error) { return investor.FetchQuote(ctx, hc, t) },
 	}
+	if err := b.Recent.Persist(filepath.Join(cfg.DataDir, "recent.bin"), cfg.MemoryKey); err != nil {
+		log.Warn("recent media", "err", err)
+	}
 	if cfg.GroqKey != "" {
 		b.Groq = &llm.Groq{HTTP: hc, Model: cfg.GroqModel, Key: cfg.GroqKey}
 	}
