@@ -37,3 +37,32 @@ func TestFallbackOnOverload(t *testing.T) {
 		t.Fatalf("want fallback to 3.8-flash, got %q %v", out, err)
 	}
 }
+
+func TestReturnsToPrimaryAfterFallback(t *testing.T) {
+	busy := true
+	var hits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		hits = append(hits, r.URL.Path)
+		if busy && strings.Contains(r.URL.Path, "gemini-4-hydrogen") {
+			w.WriteHeader(503)
+			return
+		}
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"` + r.URL.Path + `"}]}}]}`))
+	}))
+	defer srv.Close()
+	g := NewGemini(&http.Client{Transport: rewrite{srv.URL}, Timeout: 5 * time.Second}, "gemini-4-hydrogen",
+		[]config.Secret{config.Secret("k1")})
+	out, _ := g.Generate(context.Background(), "", nil, "a", nil)
+	if !strings.Contains(out, "gemini-3.8-flash") {
+		t.Fatalf("expected fallback, got %q", out)
+	}
+	busy = false // Hydrogen recovers
+	out, _ = g.Generate(context.Background(), "", nil, "b", nil)
+	if !strings.Contains(out, "gemini-4-hydrogen") {
+		t.Fatalf("next message must use Hydrogen again, got %q", out)
+	}
+	if g.CurrentModel() != "gemini-4-hydrogen" {
+		t.Fatal("configured model changed by fallback")
+	}
+}
