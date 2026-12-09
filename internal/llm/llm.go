@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,10 @@ import (
 
 const maxBody = 8 << 20
 
-var ErrQuota = errors.New("all API keys exhausted or rate-limited")
+var (
+	ErrQuota = errors.New("all API keys exhausted or rate-limited")
+	ErrEmpty = errors.New("model returned no text (blocked or empty)")
+)
 
 type Turn struct {
 	Role string // "user" | "model"
@@ -93,6 +97,8 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 	})
 	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.Model + ":generateContent"
 
+	var rejected []int // keys answering 400/401: bad key OR bad request
+	var lastErr error
 	for attempt := 0; attempt < len(g.keys); attempt++ {
 		i, key, ok := g.pick()
 		if !ok {
@@ -113,6 +119,14 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 		if status >= 500 {
 			continue
 		}
+		if status == 400 || status == 401 {
+			// Either this key is invalid/revoked or the request itself is bad.
+			// Try the next key; only if another key succeeds do we know the
+			// key was the problem.
+			rejected, lastErr = append(rejected, i), err
+			g.advance(i)
+			continue
+		}
 		if err != nil {
 			return "", err
 		}
@@ -122,7 +136,16 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 				buf.WriteString(p.Text)
 			}
 		}
+		for _, r := range rejected {
+			g.coolDown(r, badKeyPark) // another key worked: these keys are bad
+		}
+		if strings.TrimSpace(buf.String()) == "" {
+			return "", ErrEmpty
+		}
 		return buf.String(), nil
+	}
+	if len(rejected) > 0 && lastErr != nil {
+		return "", lastErr // every key rejected the request: request problem
 	}
 	return "", ErrQuota
 }
@@ -130,7 +153,16 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, pr
 // retryAfter is how long a key that hit its quota is skipped before it is
 // tried again (free-tier per-minute limits reset within a minute; daily
 // quotas are retried periodically).
-const retryAfter = 2 * time.Minute
+const (
+	retryAfter = 2 * time.Minute
+	badKeyPark = time.Hour // invalid/revoked key
+)
+
+func (g *Gemini) advance(i int) {
+	g.mu.Lock()
+	g.idx = (i + 1) % len(g.keys)
+	g.mu.Unlock()
+}
 
 // pick returns the current key if usable, otherwise rotates to the next key
 // that is not cooling down.

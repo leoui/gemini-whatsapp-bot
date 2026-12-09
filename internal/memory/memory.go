@@ -30,14 +30,15 @@ type entry struct {
 }
 
 type Store struct {
-	mu     sync.Mutex
-	path   string
-	key    []byte // nil = plaintext (still 0600)
-	limit  int
-	ttl    time.Duration
-	chats  map[string]*entry
-	dirty  chan struct{}
-	closed chan struct{}
+	mu      sync.Mutex
+	path    string
+	key     []byte // nil = plaintext (still 0600)
+	limit   int
+	ttl     time.Duration
+	chats   map[string]*entry
+	dirty   chan struct{}
+	closed  chan struct{}
+	loadErr error
 }
 
 // Open loads memory and starts a background flusher.
@@ -47,13 +48,12 @@ func Open(dir string, key []byte, limit int, ttl time.Duration) (*Store, error) 
 	b, err := os.ReadFile(s.path) // #nosec G304 -- fixed name inside 0700 data dir
 	switch {
 	case err == nil:
-		if key != nil {
-			if b, err = google.Decrypt(key, b); err != nil {
-				return nil, errors.New("memory.bin: cannot decrypt (wrong MEMORY_KEY?)")
-			}
-		}
-		if err := json.Unmarshal(b, &s.chats); err != nil {
-			return nil, err
+		if err := s.load(b); err != nil {
+			// Never block startup on old/foreign memory: keep the file aside
+			// for inspection and start empty.
+			_ = os.Rename(s.path, s.path+".unreadable")
+			s.chats = map[string]*entry{}
+			s.loadErr = err
 		}
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
@@ -61,6 +61,22 @@ func Open(dir string, key []byte, limit int, ttl time.Duration) (*Store, error) 
 	go s.flusher()
 	return s, nil
 }
+
+// load accepts encrypted or plain JSON (key added/removed later).
+func (s *Store) load(b []byte) error {
+	if s.key != nil {
+		if p, err := google.Decrypt(s.key, b); err == nil {
+			return json.Unmarshal(p, &s.chats)
+		}
+	}
+	if err := json.Unmarshal(b, &s.chats); err != nil {
+		return errors.New("memory.bin unreadable (MEMORY_KEY changed?); moved aside, starting fresh")
+	}
+	return nil
+}
+
+// LoadErr reports a memory file that was moved aside at startup.
+func (s *Store) LoadErr() error { return s.loadErr }
 
 // History returns a copy of a chat's turns.
 func (s *Store) History(chat string) []llm.Turn {
@@ -87,6 +103,9 @@ func (s *Store) Append(chat string, turns ...llm.Turn) {
 	e.Turns = append(e.Turns, turns...)
 	if len(e.Turns) > s.limit {
 		e.Turns = e.Turns[len(e.Turns)-s.limit:]
+	}
+	for len(e.Turns) > 0 && e.Turns[0].Role != "user" {
+		e.Turns = e.Turns[1:] // history must start with a user turn
 	}
 	e.Last = time.Now()
 	s.mu.Unlock()

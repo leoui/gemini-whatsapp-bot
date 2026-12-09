@@ -93,7 +93,7 @@ func (s *Scheduler) persist() error {
 }
 
 // Run fires due tasks every interval until ctx is cancelled.
-func (s *Scheduler) Run(ctx context.Context, every time.Duration, fire func(Task)) {
+func (s *Scheduler) Run(ctx context.Context, every time.Duration, fire func(Task) bool) {
 	tk := time.NewTicker(every)
 	defer tk.Stop()
 	for {
@@ -106,7 +106,7 @@ func (s *Scheduler) Run(ctx context.Context, every time.Duration, fire func(Task
 	}
 }
 
-func (s *Scheduler) fireDue(fire func(Task)) {
+func (s *Scheduler) fireDue(fire func(Task) bool) {
 	s.mu.Lock()
 	now := time.Now()
 	var due, keep []Task
@@ -117,15 +117,38 @@ func (s *Scheduler) fireDue(fire func(Task)) {
 			keep = append(keep, t)
 		}
 	}
-	s.tasks = keep
-	if len(due) > 0 {
-		_ = s.persist()
-	}
 	s.mu.Unlock()
-	for _, t := range due {
-		fire(t)
+	if len(due) == 0 {
+		return
 	}
+	var retry []Task
+	for _, t := range due {
+		if !fire(t) && now.Sub(t.DueAt) < giveUpAfter {
+			retry = append(retry, t) // e.g. WhatsApp disconnected: try next tick
+		}
+	}
+	s.mu.Lock()
+	sent := map[string]bool{}
+	for _, t := range due {
+		sent[t.ID] = true
+	}
+	for _, t := range retry {
+		delete(sent, t.ID)
+	}
+	var rest []Task
+	for _, t := range s.tasks {
+		if !sent[t.ID] {
+			rest = append(rest, t)
+		}
+	}
+	s.tasks = rest
+	_ = s.persist()
+	s.mu.Unlock()
 }
+
+// giveUpAfter: a reminder that still cannot be delivered this long after its
+// due time is dropped.
+const giveUpAfter = 30 * time.Minute
 
 func (s *Scheduler) Count() int {
 	s.mu.Lock()

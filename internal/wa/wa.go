@@ -93,24 +93,82 @@ func (c *Client) Run(ctx context.Context, b *bot.Bot, pair *statusapi.Pairing) e
 		}
 	})
 
-	if c.cli.Store.ID == nil {
-		qr, _ := c.cli.GetQRChannel(ctx)
-		if err := c.cli.Connect(); err != nil {
-			return err
-		}
-		for e := range qr {
-			if e.Event == "code" {
-				pair.SetCode(e.Code)
-				qrterminal.GenerateHalfBlock(e.Code, qrterminal.L, os.Stdout)
-			} else {
-				c.log.Info("pairing", "event", e.Event)
+	loggedOut := make(chan struct{}, 1)
+	c.cli.AddEventHandler(func(evt any) {
+		switch v := evt.(type) {
+		case *events.LoggedOut, *events.StreamReplaced, *events.TemporaryBan,
+			*events.ConnectFailure, *events.ClientOutdated:
+			// whatsmeow does not auto-reconnect after these: exit so systemd
+			// restarts us instead of sitting silently offline.
+			c.log.Error("fatal WhatsApp event; restarting", "event", fmt.Sprintf("%T", v))
+			select {
+			case loggedOut <- struct{}{}:
+			default:
 			}
+		case *events.PushNameSetting, *events.AppStateSyncComplete:
+			if err := c.cli.SendPresence(ctx, types.PresenceAvailable); err != nil {
+				c.log.Debug("presence", "err", err)
+			}
+		}
+	})
+
+	if c.cli.Store.ID == nil {
+		if err := c.pair(ctx, pair); err != nil {
+			return err
 		}
 	} else if err := c.cli.Connect(); err != nil {
 		return err
 	}
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-loggedOut:
+		// The device was unlinked from the phone. Exit non-zero so systemd
+		// restarts the service, which then starts a fresh QR pairing.
+		c.cli.Disconnect()
+		return errors.New("WhatsApp session ended; restarting")
+	}
 	c.cli.Disconnect()
+	return nil
+}
+
+// pair shows QR codes until the phone links the device. A QR code expires
+// after ~20 s and a pairing session after a few minutes; when the session
+// times out we start a new one instead of leaving the bot without a QR.
+func (c *Client) pair(ctx context.Context, pair *statusapi.Pairing) error {
+	for c.cli.Store.ID == nil {
+		qr, err := c.cli.GetQRChannel(ctx)
+		if err != nil {
+			return fmt.Errorf("qr channel: %w", err)
+		}
+		if err := c.cli.Connect(); err != nil {
+			return err
+		}
+		linked := false
+		for e := range qr {
+			switch e.Event {
+			case "code":
+				pair.SetCode(e.Code)
+				qrterminal.GenerateHalfBlock(e.Code, qrterminal.L, os.Stdout)
+			case "success":
+				linked = true
+				pair.SetLinked(true)
+				c.log.Info("pairing", "event", e.Event)
+			default:
+				c.log.Info("pairing", "event", e.Event)
+			}
+		}
+		if linked {
+			return nil
+		}
+		pair.SetCode("")
+		c.cli.Disconnect()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(3 * time.Second):
+		}
+		c.log.Info("pairing session expired; generating a new QR")
+	}
 	return nil
 }
 

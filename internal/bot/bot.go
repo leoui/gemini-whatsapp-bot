@@ -181,6 +181,10 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 			b.reply(ctx, m.ChatID, "Maaf, file tidak didukung atau terlalu besar.")
 			return
 		}
+		if !modelMIME(m.Media.MIME) {
+			b.reply(ctx, m.ChatID, "Maaf, jenis file ini belum bisa saya baca. Kirim sebagai PDF, gambar, atau teks.")
+			return
+		}
 		if m.MediaName == "" {
 			m.MediaName = "media" + extFor(m.Media.MIME)
 		}
@@ -243,6 +247,9 @@ func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, med
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(out) == "" {
+		return "", llm.ErrEmpty
+	}
 	// Recorded only after success: a failed attempt on an exhausted key
 	// neither loses nor duplicates context.
 	b.Memory.Append(chat, llm.Turn{Role: "user", Text: text}, llm.Turn{Role: "model", Text: out})
@@ -269,6 +276,7 @@ func (b *Bot) apply(ctx context.Context, log *slog.Logger, m Message, role authz
 			reply += "\n(Kuota pengingat penuh.)"
 		} else if err != nil {
 			log.Warn("reminder rejected", "err", err)
+			reply += "\n(Gagal menjadwalkan pengingat: waktunya tidak valid atau sudah lewat.)"
 		}
 	}
 	reply = strings.TrimSpace(remindRe.ReplaceAllString(reply, ""))
@@ -489,11 +497,21 @@ func (b *Bot) pace(ctx context.Context, chat, text string) bool {
 	}
 	b.Out.Typing(ctx, chat, true)
 	_ = b.Human.Sleep(ctx, b.Human.TypingDelay(text))
-	if err := b.Human.WaitSlot(ctx); err != nil {
-		b.Log.Warn("outbound cap reached; message skipped")
+	if err := b.Human.WaitSlotMax(ctx, maxSlotWait); err != nil {
+		b.Log.Warn("outbound cap reached; message skipped", "err", err)
 		return false
 	}
 	return true
+}
+
+// maxSlotWait bounds how long one worker waits for an outbound slot.
+const maxSlotWait = 90 * time.Second
+
+// modelMIME: types Gemini accepts as inline data.
+func modelMIME(m string) bool {
+	m = strings.ToLower(m)
+	return strings.HasPrefix(m, "image/") || strings.HasPrefix(m, "text/") ||
+		strings.HasPrefix(m, "audio/") || m == "application/pdf"
 }
 
 func (b *Bot) reply(ctx context.Context, chat, text string) {

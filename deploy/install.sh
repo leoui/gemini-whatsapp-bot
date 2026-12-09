@@ -37,15 +37,18 @@ install_bin() {
 
 if [[ "${1:-}" == "--update" ]]; then
   install_bin
+  install -o root -g root -m 0644 "$HERE/wabot.service" /etc/systemd/system/wabot.service
+  systemctl daemon-reload
   systemctl restart wabot
-  systemctl --no-pager --lines=5 status wabot
+  sleep 4
+  if systemctl is-active --quiet wabot; then echo "wabot: running"; else journalctl -u wabot -n 15 --no-pager -o cat; exit 1; fi
   exit 0
 fi
 
 echo "== 1/6 System packages & automatic security updates"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq unattended-upgrades curl ca-certificates file openssl >/dev/null
+apt-get install -y -qq unattended-upgrades curl ca-certificates file openssl gnupg >/dev/null
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
 echo "== 2/6 SSH hardening (keys only)"
@@ -56,7 +59,13 @@ PermitRootLogin no
 X11Forwarding no
 MaxAuthTries 3
 EOF
-sshd -t && systemctl reload ssh || systemctl reload sshd
+mkdir -p /run/sshd
+if sshd -t; then
+  systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+else
+  rm -f /etc/ssh/sshd_config.d/60-botkita.conf
+  echo "  sshd config test failed; hardening file removed, SSH left unchanged"
+fi
 
 echo "== 3/6 User, directories, binary"
 id wabot >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wabot
@@ -98,13 +107,24 @@ gen_secret() { # name: random 32-byte hex, shown once for the operator
 gen_secret status_token
 gen_secret memory_key
 
+# Tunnel token: asked here with the other secrets and validated, so it cannot
+# end up in the wrong prompt. It is handed to cloudflared and not stored by us.
+TT=""
+if ! systemctl is-active --quiet cloudflared 2>/dev/null; then
+  read -r -s -p "  CLOUDFLARE TUNNEL TOKEN (starts with eyJ; Enter to skip): " TT; echo
+  if [[ -n "$TT" ]] && ! printf '%s' "$TT" | base64 -d 2>/dev/null | grep -q '"t"'; then
+    die "that does not look like a Cloudflare tunnel token"
+  fi
+fi
+
 declare -A ENVNAME=([gemini]=GEMINI_API_KEY [groq]=GROQ_API_KEY [claude]=CLAUDE_API_KEY [pollinations]=POLLINATIONS_API_KEY
   [google_client_id]=GOOGLE_CLIENT_ID [google_client_secret]=GOOGLE_CLIENT_SECRET [google_refresh]=GOOGLE_REFRESH_TOKEN
   [status_token]=STATUS_TOKEN [memory_key]=MEMORY_KEY)
 
 echo "== 5/6 Config + service"
 if [[ ! -f /etc/wabot/wabot.env ]]; then
-  read -r -p "  OWNER_NUMBERS (your WhatsApp number, e.g. 628123456789): " OWNER
+  read -r -p "  OWNER_NUMBERS (YOUR personal WhatsApp number, country code, no +, e.g. 6281234567890): " OWNER
+  OWNER="${OWNER//[^0-9]/}"
   [[ "$OWNER" =~ ^[1-9][0-9]{6,14}$ ]] || die "invalid number"
   read -r -p "  ADMIN_ALLOWED_IPS [108.61.75.9]: " IPS; IPS="${IPS:-108.61.75.9}"
   [[ "$IPS" =~ ^[0-9a-fA-F.:/,\ ]+$ ]] || die "ADMIN_ALLOWED_IPS must be IP addresses (did you paste the tunnel token here?)"
@@ -135,24 +155,42 @@ mkdir -p /etc/systemd/system/wabot.service.d
 } >/etc/systemd/system/wabot.service.d/credentials.conf
 chmod 0644 /etc/systemd/system/wabot.service.d/credentials.conf
 systemctl daemon-reload
-systemctl enable --now wabot
-sleep 3
-systemctl --no-pager --lines=15 status wabot || true
+systemctl enable wabot >/dev/null 2>&1
+systemctl restart wabot
+sleep 4
+if systemctl is-active --quiet wabot; then
+  echo "  wabot: running"
+else
+  echo "  wabot: NOT running. Last log lines:"
+  journalctl -u wabot -n 15 --no-pager -o cat || true
+fi
 
 echo "== 6/6 Cloudflare Tunnel"
 if ! command -v cloudflared >/dev/null; then
   install -d -m 0755 /usr/share/keyrings
+  # apt verifies signatures as the unprivileged _apt user: keyring and source
+  # list must be world-readable (our umask is 077).
   curl -fsSL https://pkg.cloudflare.com/cloudflare-public-v2.gpg -o /usr/share/keyrings/cloudflare-public-v2.gpg
+  chmod 0644 /usr/share/keyrings/cloudflare-public-v2.gpg
   echo "deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main" \
     >/etc/apt/sources.list.d/cloudflared.list
-  apt-get update -qq && apt-get install -y -qq cloudflared >/dev/null
+  chmod 0644 /etc/apt/sources.list.d/cloudflared.list
+  if ! { apt-get update -qq && apt-get install -y -qq cloudflared >/dev/null; }; then
+    echo "  cloudflared: package install FAILED (see apt output above)"
+  fi
 fi
-if ! systemctl is-active --quiet cloudflared; then
-  read -r -s -p "  Cloudflare tunnel token: " TT; echo
-  [[ -n "$TT" ]] || die "tunnel token required"
-  cloudflared service install "$TT" >/dev/null
+if ! command -v cloudflared >/dev/null; then
+  echo "  cloudflared: not installed, tunnel skipped"
+elif systemctl is-active --quiet cloudflared; then
+  echo "  cloudflared: already running"
+elif [[ -z "$TT" ]]; then
+  echo "  cloudflared: skipped (no token). Later: sudo cloudflared service install <TOKEN>"
+elif cloudflared service install "$TT" >/dev/null 2>&1; then
+  sleep 3
+  systemctl is-active --quiet cloudflared && echo "  cloudflared: running" || echo "  cloudflared: installed but not running; see: journalctl -u cloudflared"
+else
+  echo "  cloudflared: install FAILED; see: journalctl -u cloudflared"
 fi
-systemctl --no-pager --lines=3 status cloudflared || true
 
 cat <<'EOF'
 

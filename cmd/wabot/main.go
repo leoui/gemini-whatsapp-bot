@@ -82,6 +82,9 @@ func run() error {
 		return err
 	}
 	defer func() { _ = mem.Close() }()
+	if err := mem.LoadErr(); err != nil {
+		log.Warn("memory", "err", err)
+	}
 	if cfg.MemoryKey == nil {
 		log.Warn("MEMORY_KEY not set: conversation memory stored unencrypted (file mode 0600)")
 	}
@@ -155,13 +158,15 @@ func run() error {
 		defer statusapi.Shutdown(srv)
 	}
 
-	go sched.Run(ctx, 30*time.Second, func(t scheduler.Task) {
-		if err := b.Human.WaitSlot(ctx); err != nil {
-			return
+	go sched.Run(ctx, 30*time.Second, func(t scheduler.Task) bool {
+		if err := b.Human.WaitSlotMax(ctx, 20*time.Second); err != nil {
+			return false // capped: retried next tick
 		}
 		if err := client.SendToPhone(ctx, t.Target, "⏰ "+t.Message); err != nil {
-			log.Error("reminder send failed", "task", t.ID, "err", err)
+			log.Error("reminder send failed; will retry", "task", t.ID, "err", err)
+			return false
 		}
+		return true
 	})
 
 	if b.Google != nil && cfg.BackupKey != nil {

@@ -12,6 +12,7 @@ package human
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -131,6 +132,30 @@ func (b *Behavior) WaitSlot(ctx context.Context) error {
 		wait := b.reserve()
 		if wait <= 0 {
 			return nil
+		}
+		if err := b.sleep(ctx, wait+b.vary(time.Second)); err != nil {
+			return err
+		}
+	}
+}
+
+// ErrCapped: the next free slot is further away than the caller will wait.
+var ErrCapped = errors.New("outbound rate cap reached")
+
+// WaitSlotMax is WaitSlot but gives up (ErrCapped) instead of waiting longer
+// than max, so a busy hour never pins workers for up to an hour.
+func (b *Behavior) WaitSlotMax(ctx context.Context, max time.Duration) error {
+	if !b.Enabled() {
+		return nil
+	}
+	deadline := b.now().Add(max)
+	for {
+		wait := b.reserve()
+		if wait <= 0 {
+			return nil
+		}
+		if b.now().Add(wait).After(deadline) {
+			return ErrCapped
 		}
 		if err := b.sleep(ctx, wait+b.vary(time.Second)); err != nil {
 			return err

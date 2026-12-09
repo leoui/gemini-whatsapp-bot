@@ -108,16 +108,20 @@ func New(addr string, d Deps) *http.Server {
 	})
 	api.HandleFunc("GET /api/v1/groups", func(w http.ResponseWriter, r *http.Request) {
 		type view struct{ ID, Name string }
-		out := []view{}
-		for _, j := range d.Groups.List() {
-			name := ""
-			if d.GroupName != nil {
-				ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-				name = d.GroupName(ctx, j)
-				cancel()
+		ids := d.Groups.List()
+		out := make([]view, len(ids))
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		for i, j := range ids {
+			out[i] = view{ID: j}
+			if d.GroupName == nil {
+				continue
 			}
-			out = append(out, view{j, name})
+			wg.Add(1)
+			go func() { defer wg.Done(); out[i].Name = d.GroupName(ctx, j) }()
 		}
+		wg.Wait()
 		writeJSON(w, out)
 	})
 	api.HandleFunc("DELETE /api/v1/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
