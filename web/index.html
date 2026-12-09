@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>botkita — admin</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><h1>botkita</h1><span id="conn" class="pill off">terputus</span><button id="logout" hidden>Keluar</button></header>
+
+<main>
+<section id="login" class="card">
+  <h2>Hubungkan ke bot</h2>
+  <p class="muted">Masukkan URL Admin API (lewat Cloudflare Tunnel) dan token admin. Token hanya disimpan di tab ini (sessionStorage) dan hilang saat tab ditutup.</p>
+  <form id="loginForm" autocomplete="off">
+    <label>URL Admin API <input id="apiUrl" type="url" placeholder="https://wabot-api.domainanda.com" required pattern="https://.*"></label>
+    <label>Token admin <input id="token" type="password" minlength="32" required></label>
+    <button type="submit">Hubungkan</button>
+    <p id="loginErr" class="err" role="alert"></p>
+  </form>
+</section>
+
+<div id="dash" hidden>
+  <section class="card">
+    <h2>Status</h2>
+    <dl id="status" class="grid"></dl>
+  </section>
+  <section class="card">
+    <h2>Perangkat WhatsApp</h2>
+    <p id="pairState" class="muted"></p>
+    <img id="qr" alt="QR pairing WhatsApp" hidden>
+  </section>
+  <section class="card">
+    <h2>Konfigurasi (read-only)</h2>
+    <p class="muted">API key, daftar nomor, dan model diatur lewat environment di server — tidak bisa diubah dari web, sehingga token admin yang bocor tidak bisa mencuri key atau membuka akses.</p>
+    <dl id="info" class="grid"></dl>
+  </section>
+  <section class="card">
+    <h2>Pengingat terjadwal</h2>
+    <table><thead><tr><th>Waktu</th><th>Ke</th><th>Pesan</th><th></th></tr></thead><tbody id="tasks"></tbody></table>
+    <p id="noTasks" class="muted" hidden>Belum ada pengingat.</p>
+  </section>
+  <section class="card">
+    <h2>Grup WhatsApp aktif</h2>
+    <p class="muted">Undang bot ke grup, lalu (sebagai owner) kirim <code>@bot /bot on</code> di grup itu, atau kirim <code>/join &lt;link undangan&gt;</code> ke bot. Member memanggil bot dengan @mention.</p>
+    <table><thead><tr><th>Nama</th><th>ID</th><th></th></tr></thead><tbody id="groups"></tbody></table>
+    <p id="noGroups" class="muted" hidden>Belum ada grup aktif.</p>
+  </section>
+</div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

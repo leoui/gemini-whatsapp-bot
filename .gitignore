@@ -1,6 +1,12 @@
-node_modules/
-dist/
-.whatsapp-bot-session/
-*.log
-.gemini-whatsapp-bot-config.json
+/bin/
 .env
+*.db
+*.db-*
+/data/
+*.cookie
+*cookie*.txt
+.env
+*.pem
+session.db*
+.wrangler/
+.cloudflare/

@@ -1,0 +1,10 @@
+# Cloudflare Tunnel: exposes the loopback Admin API without opening any port.
+# Protect the hostname with a Cloudflare Access application (Free plan, up to
+# 50 users) so requests need SSO/OTP BEFORE they reach the bearer token.
+tunnel: <TUNNEL_ID>
+credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+ingress:
+  - hostname: wabot-api.<your-domain>
+    path: ^/api/v1/
+    service: http://127.0.0.1:3001
+  - service: http_status:404

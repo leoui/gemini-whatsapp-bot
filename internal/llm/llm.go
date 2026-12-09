@@ -1,0 +1,233 @@
+// Package llm contains minimal, hardened REST clients for Gemini, Groq and
+// Claude. No vendor SDKs: fewer transitive dependencies (supply-chain risk),
+// explicit timeouts, bounded response bodies, and API keys sent only in
+// headers (never in URLs, so they never appear in proxy/access logs).
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/leoui/gemini-whatsapp-bot/internal/config"
+)
+
+const maxBody = 8 << 20
+
+var ErrQuota = errors.New("all API keys exhausted or rate-limited")
+
+type Turn struct {
+	Role string // "user" | "model"
+	Text string
+}
+
+type Media struct {
+	MIME string
+	Data []byte
+}
+
+type Client interface {
+	Generate(ctx context.Context, system string, history []Turn, prompt string, media *Media) (string, error)
+}
+
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ForceAttemptHTTP2 = true
+	t.MaxIdleConnsPerHost = 4
+	t.ResponseHeaderTimeout = timeout
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: t,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse // never follow redirects with credentials
+		},
+	}
+}
+
+// ---------- Gemini ----------
+
+type Gemini struct {
+	HTTP  *http.Client
+	Model string
+	keys  []config.Secret
+	mu    sync.Mutex
+	idx   int
+}
+
+func NewGemini(h *http.Client, model string, keys []config.Secret) *Gemini {
+	return &Gemini{HTTP: h, Model: model, keys: keys}
+}
+
+func (g *Gemini) Generate(ctx context.Context, system string, history []Turn, prompt string, media *Media) (string, error) {
+	type part struct {
+		Text       string         `json:"text,omitempty"`
+		InlineData map[string]any `json:"inlineData,omitempty"`
+	}
+	type content struct {
+		Role  string `json:"role"`
+		Parts []part `json:"parts"`
+	}
+	var contents []content
+	for _, t := range history {
+		contents = append(contents, content{Role: t.Role, Parts: []part{{Text: t.Text}}})
+	}
+	user := content{Role: "user", Parts: []part{{Text: prompt}}}
+	if media != nil {
+		user.Parts = append(user.Parts, part{InlineData: map[string]any{"mimeType": media.MIME, "data": media.Data}})
+	}
+	contents = append(contents, user)
+	body, _ := json.Marshal(map[string]any{
+		"systemInstruction": map[string]any{"parts": []part{{Text: system}}},
+		"contents":          contents,
+		"safetySettings": []map[string]string{
+			{"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_MEDIUM_AND_ABOVE"},
+			{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_MEDIUM_AND_ABOVE"},
+		},
+	})
+	url := "https://generativelanguage.googleapis.com/v1beta/models/" + g.Model + ":generateContent"
+
+	for attempt := 0; attempt < len(g.keys); attempt++ {
+		key := g.nextKey(attempt > 0)
+		var out struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct{ Text string } `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		status, err := doJSON(ctx, g.HTTP, url, body, map[string]string{"x-goog-api-key": key.Reveal()}, &out)
+		if status == 429 || status == 403 || status >= 500 {
+			continue // rotate key
+		}
+		if err != nil {
+			return "", err
+		}
+		var buf bytes.Buffer
+		for _, c := range out.Candidates {
+			for _, p := range c.Content.Parts {
+				buf.WriteString(p.Text)
+			}
+		}
+		return buf.String(), nil
+	}
+	return "", ErrQuota
+}
+
+func (g *Gemini) nextKey(rotate bool) config.Secret {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if rotate {
+		g.idx = (g.idx + 1) % len(g.keys)
+	}
+	return g.keys[g.idx]
+}
+
+// ---------- OpenAI-compatible (Groq) ----------
+
+type Groq struct {
+	HTTP  *http.Client
+	Model string
+	Key   config.Secret
+}
+
+func (q *Groq) Generate(ctx context.Context, system string, history []Turn, prompt string, _ *Media) (string, error) {
+	msgs := []map[string]string{{"role": "system", "content": system}}
+	for _, t := range history {
+		role := t.Role
+		if role == "model" {
+			role = "assistant"
+		}
+		msgs = append(msgs, map[string]string{"role": role, "content": t.Text})
+	}
+	msgs = append(msgs, map[string]string{"role": "user", "content": prompt})
+	body, _ := json.Marshal(map[string]any{"model": q.Model, "messages": msgs, "max_tokens": 1024})
+	var out struct {
+		Choices []struct {
+			Message struct{ Content string } `json:"message"`
+		} `json:"choices"`
+	}
+	if _, err := doJSON(ctx, q.HTTP, "https://api.groq.com/openai/v1/chat/completions", body,
+		map[string]string{"Authorization": "Bearer " + q.Key.Reveal()}, &out); err != nil {
+		return "", err
+	}
+	if len(out.Choices) == 0 {
+		return "", errors.New("groq: empty response")
+	}
+	return out.Choices[0].Message.Content, nil
+}
+
+// ---------- Claude ----------
+
+type Claude struct {
+	HTTP  *http.Client
+	Model string
+	Key   config.Secret
+}
+
+func (c *Claude) Generate(ctx context.Context, system string, history []Turn, prompt string, _ *Media) (string, error) {
+	var msgs []map[string]string
+	for _, t := range history {
+		role := t.Role
+		if role == "model" {
+			role = "assistant"
+		}
+		msgs = append(msgs, map[string]string{"role": role, "content": t.Text})
+	}
+	msgs = append(msgs, map[string]string{"role": "user", "content": prompt})
+	body, _ := json.Marshal(map[string]any{"model": c.Model, "system": system, "messages": msgs, "max_tokens": 4096})
+	var out struct {
+		Content []struct{ Type, Text string } `json:"content"`
+	}
+	if _, err := doJSON(ctx, c.HTTP, "https://api.anthropic.com/v1/messages", body, map[string]string{
+		"x-api-key": c.Key.Reveal(), "anthropic-version": "2023-06-01",
+	}, &out); err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	for _, p := range out.Content {
+		if p.Type == "text" {
+			buf.WriteString(p.Text)
+		}
+	}
+	return buf.String(), nil
+}
+
+// doJSON posts JSON and decodes a bounded response. Upstream error bodies are
+// NOT propagated to callers (they can echo request data); only status codes.
+func doJSON(ctx context.Context, h *http.Client, url string, body []byte, hdr map[string]string, out any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := h.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("upstream request failed: %w", redactURLErr(err))
+	}
+	defer resp.Body.Close()
+	lr := io.LimitReader(resp.Body, maxBody)
+	if resp.StatusCode/100 != 2 {
+		_, _ = io.Copy(io.Discard, lr)
+		return resp.StatusCode, fmt.Errorf("upstream status %d", resp.StatusCode)
+	}
+	return resp.StatusCode, json.NewDecoder(lr).Decode(out)
+}
+
+func redactURLErr(err error) error {
+	var ue interface{ Unwrap() error }
+	if errors.As(err, &ue) {
+		if inner := ue.Unwrap(); inner != nil {
+			return inner
+		}
+	}
+	return err
+}
