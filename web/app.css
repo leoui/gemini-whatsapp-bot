@@ -15,7 +15,7 @@ button.ghost{background:transparent;color:var(--err);border:1px solid var(--line
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0}
 .grid div{background:#0c0e12;border-radius:8px;padding:10px}.grid dt{font-size:12px;color:var(--muted)}.grid dd{margin:2px 0 0;font-weight:600;word-break:break-word}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
-#qr{display:block;max-width:280px;background:#fff;padding:8px;border-radius:8px}
+#qr{display:block;width:300px;max-width:100%;height:auto;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px}
 
 h3{font-size:14px;margin:18px 0 4px;color:var(--acc)}
 textarea{display:block;width:100%;margin-top:4px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:#0c0e12;color:var(--fg);font:13px/1.5 ui-monospace,Menlo,monospace;resize:vertical}
