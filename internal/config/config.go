@@ -278,7 +278,7 @@ func secret(name string, errs *[]error) string {
 			*errs = append(*errs, fmt.Errorf("%s_FILE: %w", name, err))
 			return ""
 		}
-		if st.Mode().Perm()&0o077 != 0 {
+		if !secretPermOK(path, st.Mode().Perm()) {
 			*errs = append(*errs, fmt.Errorf("%s_FILE %s must have mode 0600 or stricter", name, path))
 			return ""
 		}
@@ -290,6 +290,19 @@ func secret(name string, errs *[]error) string {
 		return strings.TrimSpace(string(b))
 	}
 	return strings.TrimSpace(os.Getenv(name))
+}
+
+// secretPermOK: secret files must not be readable by other users. Files
+// inside systemd's per-unit $CREDENTIALS_DIRECTORY (ramfs, accessible only to
+// this service) are created 0440 by systemd, so group-read is accepted there;
+// everywhere else 0600 or stricter is required.
+func secretPermOK(path string, perm os.FileMode) bool {
+	if cd := os.Getenv("CREDENTIALS_DIRECTORY"); cd != "" {
+		if rel, err := filepath.Rel(cd, path); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel) {
+			return perm&0o007 == 0
+		}
+	}
+	return perm&0o077 == 0
 }
 
 func env(k, def string) string {
