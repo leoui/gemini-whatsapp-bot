@@ -107,6 +107,7 @@ if [[ ! -f /etc/wabot/wabot.env ]]; then
   read -r -p "  OWNER_NUMBERS (your WhatsApp number, e.g. 628123456789): " OWNER
   [[ "$OWNER" =~ ^[1-9][0-9]{6,14}$ ]] || die "invalid number"
   read -r -p "  ADMIN_ALLOWED_IPS [108.61.75.9]: " IPS; IPS="${IPS:-108.61.75.9}"
+  [[ "$IPS" =~ ^[0-9a-fA-F.:/,\ ]+$ ]] || die "ADMIN_ALLOWED_IPS must be IP addresses (did you paste the tunnel token here?)"
   cat >/etc/wabot/wabot.env <<EOF
 OWNER_NUMBERS=$OWNER
 ALLOWED_NUMBERS=
@@ -141,8 +142,8 @@ systemctl --no-pager --lines=15 status wabot || true
 echo "== 6/6 Cloudflare Tunnel"
 if ! command -v cloudflared >/dev/null; then
   install -d -m 0755 /usr/share/keyrings
-  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
-  echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
+  curl -fsSL https://pkg.cloudflare.com/cloudflare-public-v2.gpg -o /usr/share/keyrings/cloudflare-public-v2.gpg
+  echo "deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main" \
     >/etc/apt/sources.list.d/cloudflared.list
   apt-get update -qq && apt-get install -y -qq cloudflared >/dev/null
 fi
