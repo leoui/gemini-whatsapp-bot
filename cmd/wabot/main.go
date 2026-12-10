@@ -160,7 +160,7 @@ func run() error {
 				return map[string]any{"version": version, "gemini_model": gem.CurrentModel(), "gemini_keys": len(cfg.GeminiKeys) + len(keys.Keys()), "gemini_keys_usable": func() int { u, _ := gem.KeyStatus(); return u }(),
 					"groq": cfg.GroqKey != "", "claude": cfg.ClaudeKey != "", "owners": len(cfg.Owners), "allowed": len(st.Allowed),
 					"groups": st.AllowGroups, "groups_enabled": len(grp.List()), "calendar": b.Google != nil,
-					"drive_backup": b.Google != nil && cfg.BackupKey != nil, "memory_chats": mem.Chats(), "memory_encrypted": cfg.MemoryKey != nil, "human_behavior": st.Human.Enabled, "max_per_hour": st.Human.MaxPerHour, "image_gen": cfg.PollinationsKey != "" || len(cfg.GeminiKeys) > 0, "rate_per_minute": st.RatePerMinute, "timezone": cfg.Timezone.String()}
+					"drive_backup": b.Google != nil && cfg.BackupKey != nil, "memory_chats": mem.Chats(), "memory_encrypted": cfg.MemoryKey != nil, "human_behavior": st.Human.Enabled, "max_per_hour": st.Human.MaxPerHour, "image_gen": true, "rate_per_minute": st.RatePerMinute, "timezone": cfg.Timezone.String()}
 			},
 		})
 		go func() {

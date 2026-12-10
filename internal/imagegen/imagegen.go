@@ -42,7 +42,9 @@ func (g *Generator) Generate(ctx context.Context, prompt string) (*Image, error)
 		prompt = string(r[:1000])
 	}
 	var errs []error
-	if g.Pollinations != "" {
+	// Pollinations works without a key (free, anonymous tier); a key only
+	// raises its limits. Imagen is a paid-only fallback.
+	{
 		for _, model := range []string{"flux", "turbo"} {
 			img, err := g.pollinations(ctx, prompt, model)
 			if err == nil {
@@ -71,7 +73,9 @@ func (g *Generator) pollinations(ctx context.Context, prompt, model string) (*Im
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.Pollinations.Reveal())
+	if g.Pollinations != "" {
+		req.Header.Set("Authorization", "Bearer "+g.Pollinations.Reveal())
+	}
 	resp, err := g.HTTP.Do(req) // #nosec G704 -- fixed host; prompt is path-escaped
 	if err != nil {
 		return nil, err
