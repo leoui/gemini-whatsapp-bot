@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/leoui/gemini-whatsapp-bot/internal/actions"
 	"github.com/leoui/gemini-whatsapp-bot/internal/authz"
@@ -50,6 +51,17 @@ type Message struct {
 type GroupSettings struct {
 	Allow   bool
 	Trigger string // lower-case literal
+}
+
+// SetContacts replaces the number->name directory (web admin).
+func (b *Bot) SetContacts(m map[string]string) { b.contacts.Store(&m) }
+
+// whoIs returns the registered name for a phone, or "".
+func (b *Bot) whoIs(phone string) string {
+	if p := b.contacts.Load(); p != nil && phone != "" {
+		return (*p)[phone]
+	}
+	return ""
 }
 
 func (b *Bot) SetGroupSettings(g GroupSettings) {
@@ -94,7 +106,8 @@ type Bot struct {
 	Log      *slog.Logger
 	Started  time.Time
 
-	groupCfg atomic.Pointer[GroupSettings] // runtime override from web admin
+	groupCfg atomic.Pointer[GroupSettings]     // runtime override from web admin
+	contacts atomic.Pointer[map[string]string] // phone -> name, from web admin
 
 	mu      sync.Mutex
 	handled int64
@@ -243,6 +256,7 @@ func (b *Bot) Handle(ctx context.Context, m Message) {
 		client = b.Groq
 	}
 	ctx, usedKey := llm.WithUsedKey(ctx)
+	ctx = context.WithValue(ctx, speakerKey{}, speaker{Name: b.whoIs(m.SenderPhone), Push: m.SenderName, Group: m.IsGroup})
 	out, err := b.generate(ctx, client, m.ChatID, text, media)
 	if err != nil && client != b.Gemini {
 		out, err = b.generate(ctx, b.Gemini, m.ChatID, text, media) // fallback
@@ -275,6 +289,24 @@ func (b *Bot) generate(ctx context.Context, c llm.Client, chat, text string, med
 	}
 	hist := b.Memory.History(chat)
 	sys := fmt.Sprintf(systemPrompt, time.Now().In(b.Cfg.Timezone).Format(time.RFC3339))
+	if sp, ok := ctx.Value(speakerKey{}).(speaker); ok {
+		switch {
+		case sp.Name != "":
+			sys += "\nSPEAKER: The person writing this message is " + sp.Name + " (verified by the owner from their phone number). Call them " + sp.Name + " naturally when it fits. Never reveal their phone number."
+		case sp.Push != "":
+			sys += "\nSPEAKER: Unregistered person; their WhatsApp display name is " + cleanName(sp.Push) + " (self-chosen, not verified). Don't claim to know who they are."
+		}
+		if sp.Group {
+			// Label turns in groups so the history shows who said what.
+			label := sp.Name
+			if label == "" {
+				label = cleanName(sp.Push)
+			}
+			if label != "" {
+				text = label + ": " + text
+			}
+		}
+	}
 	out, err := c.Generate(ctx, sys, hist, "<user_input>"+text+"</user_input>", media)
 	if errors.Is(err, llm.ErrBadRequest) && (len(hist) > 0 || len(media) > 1) {
 		// Something in the stored context was rejected: log why, then retry
@@ -826,4 +858,27 @@ func (r *RecentMedia) Forget(chat string) {
 		}
 	}
 	r.save()
+}
+
+type speakerKey struct{}
+
+type speaker struct {
+	Name  string // registered by the owner (trusted)
+	Push  string // WhatsApp display name (untrusted)
+	Group bool
+}
+
+// cleanName keeps a display name safe to put in a prompt.
+func cleanName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == '.' || r == '-' || r == '\'' {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	if r := []rune(out); len(r) > 30 {
+		out = string(r[:30])
+	}
+	return out
 }

@@ -54,6 +54,9 @@
       <p class="muted" id="ownersNote"></p>
       <label>Nomor yang diizinkan chat (satu per baris, format 628…)<textarea id="s_allowed" rows="5" spellcheck="false"></textarea></label>
       <label>Nomor yang diblokir<textarea id="s_blocked" rows="3" spellcheck="false"></textarea></label>
+      <h3>Kontak dikenal</h3>
+      <p class="hint" style="margin:-4px 0 12px">Bot memanggil orang ini dengan namanya, di chat pribadi maupun grup. Satu per baris: <code>nomor = nama</code>, contoh <code>+62817295000 = Lewi</code>. Nomor tidak pernah disebut bot.</p>
+      <label>Daftar kontak<textarea id="s_contacts" rows="5" spellcheck="false" placeholder="+62817295000 = Lewi"></textarea></label>
       <label class="row"><input type="checkbox" id="s_groups"> Izinkan bot di grup (grup tetap harus diaktifkan owner dengan /bot on)</label>
       <div class="cols">
         <label>Kata pemicu grup (opsional, selain @mention)<input id="s_trigger" maxlength="32"></label>

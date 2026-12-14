@@ -141,6 +141,7 @@
     $('ownersNote').textContent = r.owners + ' nomor owner diatur lewat OWNER_NUMBERS di server (selalu diizinkan).';
     $('s_allowed').value = (s.allowed_numbers || []).join('\n');
     $('s_blocked').value = (s.blocked_numbers || []).join('\n');
+    $('s_contacts').value = (s.contacts || []).map(c => '+' + c.number + ' = ' + c.name).join('\n');
     $('s_groups').checked = s.allow_groups; $('s_trigger').value = s.group_trigger || ''; $('s_rate').value = s.rate_per_minute;
     { const pick = $('s_model_pick'), known = [...pick.options].some(o => o.value === s.gemini_model);
       pick.value = known ? s.gemini_model : 'custom'; $('s_model').value = known ? '' : (s.gemini_model || '');
@@ -159,6 +160,7 @@
     e.preventDefault();
     const body = {
       allowed_numbers: lines('s_allowed'), blocked_numbers: lines('s_blocked'),
+      contacts: lines('s_contacts').map(l => { const i = l.indexOf('='); return i < 0 ? { number: l, name: '' } : { number: l.slice(0, i).trim(), name: l.slice(i + 1).trim() }; }),
       allow_groups: $('s_groups').checked, group_trigger: $('s_trigger').value.trim(), rate_per_minute: num('s_rate'),
       gemini_model: $('s_model_pick').value === 'custom' ? $('s_model').value.trim() : $('s_model_pick').value,
       human: { enabled: $('h_enabled').checked, min_read_ms: num('h_minread'), max_read_ms: num('h_maxread'),

@@ -125,6 +125,11 @@ func run() error {
 		b.Policy.SetLists(s.Allowed, s.Blocked)
 		b.Limiter.SetRate(s.RatePerMinute)
 		gem.SetModel(s.GeminiModel)
+		cm := map[string]string{}
+		for _, c := range s.Contacts {
+			cm[c.Number] = c.Name
+		}
+		b.SetContacts(cm)
 		b.SetGroupSettings(bot.GroupSettings{Allow: s.AllowGroups, Trigger: s.GroupTrigger})
 		hs := s.Human
 		b.Human.SetConfig(human.Config{Enabled: hs.Enabled, MinRead: time.Duration(hs.MinReadMS) * time.Millisecond,

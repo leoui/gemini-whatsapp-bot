@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/leoui/gemini-whatsapp-bot/internal/config"
@@ -41,14 +42,23 @@ type Human struct {
 }
 
 type Settings struct {
-	Allowed       []string `json:"allowed_numbers"`
-	Blocked       []string `json:"blocked_numbers"`
-	AllowGroups   bool     `json:"allow_groups"`
-	GroupTrigger  string   `json:"group_trigger"`
-	RatePerMinute int      `json:"rate_per_minute"` // per sender
-	Human         Human    `json:"human"`
-	GeminiModel   string   `json:"gemini_model"`
+	Allowed       []string  `json:"allowed_numbers"`
+	Blocked       []string  `json:"blocked_numbers"`
+	AllowGroups   bool      `json:"allow_groups"`
+	GroupTrigger  string    `json:"group_trigger"`
+	RatePerMinute int       `json:"rate_per_minute"` // per sender
+	Human         Human     `json:"human"`
+	GeminiModel   string    `json:"gemini_model"`
+	Contacts      []Contact `json:"contacts"`
 }
+
+// Contact lets the bot recognise a person by number and call them by name.
+type Contact struct {
+	Number string `json:"number"`
+	Name   string `json:"name"`
+}
+
+var nameRe = regexp.MustCompile(`^[\p{L}\p{N} .'\-]{1,40}$`)
 
 // FromConfig builds the initial settings from env configuration.
 func FromConfig(c *config.Config) Settings {
@@ -98,6 +108,31 @@ func (s *Settings) Validate() error {
 	if len(s.GroupTrigger) > 0 && (len(s.GroupTrigger) < 3 || len(s.GroupTrigger) > 32) {
 		errs = append(errs, errors.New("group_trigger must be empty or 3-32 characters"))
 	}
+	if len(s.Contacts) > maxNumbers {
+		errs = append(errs, fmt.Errorf("contacts: at most %d", maxNumbers))
+		s.Contacts = s.Contacts[:maxNumbers]
+	}
+	seenC := map[string]bool{}
+	contacts := []Contact{}
+	for _, c := range s.Contacts {
+		n := config.NormalizePhone(c.Number)
+		name := strings.Join(strings.Fields(c.Name), " ")
+		switch {
+		case n == "" && name == "":
+			continue
+		case !e164.MatchString(n):
+			errs = append(errs, fmt.Errorf("contacts: %q is not a valid number", c.Number))
+		case !nameRe.MatchString(name):
+			errs = append(errs, fmt.Errorf("contacts: name for %s must be 1-40 letters/numbers", n))
+		case seenC[n]:
+			errs = append(errs, fmt.Errorf("contacts: %s listed twice", n))
+		default:
+			seenC[n] = true
+			contacts = append(contacts, Contact{n, name})
+		}
+	}
+	sort.Slice(contacts, func(i, j int) bool { return contacts[i].Name < contacts[j].Name })
+	s.Contacts = contacts
 	if !config.GeminiModelRe.MatchString(s.GeminiModel) {
 		errs = append(errs, errors.New("gemini_model must look like gemini-2.5-flash"))
 	}
