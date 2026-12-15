@@ -102,7 +102,7 @@ func run() error {
 		Cfg: cfg, Policy: authz.NewPolicy(cfg), Limiter: authz.NewLimiter(cfg.RatePerMinute),
 		Gemini: gem,
 		Files:  store, Sched: sched, Log: log, Started: time.Now(), Groups: grp, Memory: mem,
-		Images:   &imagegen.Generator{HTTP: hc, Pollinations: cfg.PollinationsKey, GeminiKeys: cfg.GeminiKeys, ImagenModel: cfg.ImagenModel},
+		Images:   &imagegen.Generator{HTTP: hc, CFAccount: cfg.CFAccountID, CFToken: cfg.CFAIToken, GeminiKeys: cfg.GeminiKeys, ImagenModel: cfg.ImagenModel},
 		Investor: func(ctx context.Context, t string) (*investor.Quote, error) { return investor.FetchQuote(ctx, hc, t) },
 	}
 	if err := b.Recent.Persist(filepath.Join(cfg.DataDir, "recent.bin"), cfg.MemoryKey); err != nil {

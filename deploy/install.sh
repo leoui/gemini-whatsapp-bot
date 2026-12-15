@@ -93,7 +93,7 @@ put_secret() { # name prompt required
 put_secret gemini        "GEMINI_API_KEY (several keys: separate with commas)" yes
 put_secret groq          "GROQ_API_KEY (optional, Enter to skip)" no
 put_secret claude        "CLAUDE_API_KEY (optional, Enter to skip)" no
-put_secret pollinations  "POLLINATIONS_API_KEY (optional, Enter to skip)" no
+put_secret cf_ai         "CF_AI_TOKEN (Cloudflare API token, Workers AI only; optional, Enter to skip)" no
 put_secret google_client_id     "GOOGLE_CLIENT_ID (optional, Enter to skip)" no
 put_secret google_client_secret "GOOGLE_CLIENT_SECRET (optional, Enter to skip)" no
 put_secret google_refresh       "GOOGLE_REFRESH_TOKEN (optional, Enter to skip)" no
@@ -121,7 +121,7 @@ if ! systemctl is-active --quiet cloudflared 2>/dev/null; then
   fi
 fi
 
-declare -A ENVNAME=([gemini]=GEMINI_API_KEY [groq]=GROQ_API_KEY [claude]=CLAUDE_API_KEY [pollinations]=POLLINATIONS_API_KEY
+declare -A ENVNAME=([gemini]=GEMINI_API_KEY [groq]=GROQ_API_KEY [claude]=CLAUDE_API_KEY [cf_ai]=CF_AI_TOKEN
   [google_client_id]=GOOGLE_CLIENT_ID [google_client_secret]=GOOGLE_CLIENT_SECRET [google_refresh]=GOOGLE_REFRESH_TOKEN
   [status_token]=STATUS_TOKEN [memory_key]=MEMORY_KEY)
 

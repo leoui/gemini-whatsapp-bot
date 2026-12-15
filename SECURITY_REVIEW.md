@@ -37,7 +37,7 @@ Sumber: `leoui/gemini-whatsapp-bot` @ `234823e` (Node.js/Electron, ±7.700 baris
 - Web app sudah live, header CSP/HSTS/XFO terverifikasi.
 
 ## 4. Belum di-port (sengaja atau perlu keputusan)
-- Google Calendar, backup ke Google Drive, pembuatan gambar Pollinations, generator XLSX/PPTX/PDF, human-behavior delay. Fitur-fitur ini menambah surface OAuth/file. Bisa ditambahkan kemudian di atas `files.Store`.
+- Google Calendar, backup ke Google Drive, pembuatan gambar, generator XLSX/PPTX/PDF, human-behavior delay. Fitur-fitur ini menambah surface OAuth/file. Bisa ditambahkan kemudian di atas `files.Store`.
 - Belum diuji end-to-end dengan akun WhatsApp asli (butuh pairing QR di server).
 - Mengubah config dari web sengaja dibuat read-only. Allowlist dan key diubah lewat env + restart.
 
@@ -54,7 +54,7 @@ Sumber: `leoui/gemini-whatsapp-bot` @ `234823e` (Node.js/Electron, ±7.700 baris
 |---|---|---|
 | WhatsApp groups (@mention) | `internal/groups`, `internal/bot` | Group must be enabled by an owner (`/bot on` in group or `/join <link>` in DM). Bot answers only when @mentioned, replying to it, or with `GROUP_TRIGGER`. Non-allowlisted members get `RoleGroupMember`: chat, files and images only; no SEND_TO, calendar, `/cl`, `/health`. Blocked numbers stay blocked. Per-member and per-group rate limits. |
 | XLSX / PDF / PPTX / CSV / text files | `internal/gen` | LLM never chooses paths (SafeName + os.Root); size caps on rows, cells, slides; formula-injection neutralized; format allowlist. |
-| Image generation | `internal/imagegen` | Pollinations key in header (original leaked it in URL), Imagen fallback, magic-byte check, 10 MB cap. |
+| Image generation | `internal/imagegen` | Workers AI token in header, validated account id, Imagen fallback, magic-byte check, 10 MB cap. |
 | Google Calendar | `internal/google` | Owner only; `calendar.events` scope; refresh token from `*_FILE` secret; no OAuth flow or token file inside the bot. |
 | Google Drive backup | `internal/google`, `cmd/wabot` | `drive.file` scope; AES-256-GCM encrypted; reminders + group list only, never the WhatsApp session or keys. |
 | humanBehavior (anti-ban pacing) | `internal/human` | Read receipt, length-based reading delay, 0.5–2 s thinking pause, "typing…" indicator sized by WPM (max 15 s), ±30 % jitter, global caps 5/min and 60/hour (messages wait, never burst), optional active hours. Applies to replies, files, images, SEND_TO and reminders. `HUMAN_*` env. |

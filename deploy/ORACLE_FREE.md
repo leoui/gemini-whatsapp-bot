@@ -85,7 +85,7 @@ Installer akan meminta isian berikut. Ketikan untuk semua kunci tidak ditampilka
 | Pertanyaan | Isi |
 |---|---|
 | GEMINI_API_KEY | Semua key Gemini, dipisah koma: `AIza...,AIza...,AIza...` |
-| GROQ / CLAUDE / POLLINATIONS | Isi kalau punya; tekan Enter untuk lewati |
+| GROQ / CLAUDE / CF_AI_TOKEN | Isi kalau punya; tekan Enter untuk lewati |
 | GOOGLE_CLIENT_ID / SECRET / REFRESH_TOKEN | Lewati dulu (Enter); untuk Calendar dan Drive, lihat langkah 9 |
 | OWNER_NUMBERS | Nomor WhatsApp **kamu** (pengelola), format `628xxxxxxxxxx` |
 | ADMIN_ALLOWED_IPS | Tekan Enter (default `108.61.75.9`) |

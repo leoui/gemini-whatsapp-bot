@@ -9,7 +9,7 @@ Detail temuan dan perbaikan ada di [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 - Halaman Pengaturan di dashboard: nomor diizinkan/diblokir, grup, batas pesan, perilaku manusia; langsung berlaku, Groq untuk pesan ringan, Claude untuk `/cl` (khusus owner)
 - Grup WhatsApp: undang bot ke grup, lalu owner mengirim `@bot /bot on` di grup itu, atau `/join <link undangan>` lewat DM. Member memanggil bot dengan @mention atau dengan membalas pesan bot.
 - Membuat file XLSX, PDF, PPTX, CSV, TXT, MD, HTML, JSON
-- Membuat gambar (Pollinations, dengan Google Imagen sebagai cadangan)
+- Membuat gambar (Cloudflare Workers AI FLUX.2, dengan Google Imagen sebagai cadangan)
 - Pengingat, Google Calendar (khusus owner), dan backup terenkripsi ke Google Drive
 - Analisis saham `/gm` dan `/cl`
 - Web admin di https://botkita.pages.dev, dilindungi Cloudflare Access (login email dan whitelist IP)

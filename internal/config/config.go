@@ -50,8 +50,9 @@ type Config struct {
 	AllowGroups  bool     // master switch; groups must ALSO be enabled by an owner
 	GroupSeed    []string // group JIDs enabled at startup (GROUPS env)
 
-	PollinationsKey Secret
-	ImagenModel     string
+	CFAccountID string // Cloudflare account for Workers AI images
+	CFAIToken   Secret
+	ImagenModel string
 
 	GoogleClientID, GoogleSecret, GoogleRefresh Secret
 	CalendarID                                  string
@@ -130,7 +131,8 @@ func Load() (*Config, error) {
 	c.GroqKey = Secret(secret("GROQ_API_KEY", &errs))
 	c.ClaudeKey = Secret(secret("CLAUDE_API_KEY", &errs))
 	c.StatusToken = Secret(secret("STATUS_TOKEN", &errs))
-	c.PollinationsKey = Secret(secret("POLLINATIONS_API_KEY", &errs))
+	c.CFAIToken = Secret(secret("CF_AI_TOKEN", &errs))
+	c.CFAccountID = env("CF_ACCOUNT_ID", "")
 	c.GoogleClientID = Secret(secret("GOOGLE_CLIENT_ID", &errs))
 	c.GoogleSecret = Secret(secret("GOOGLE_CLIENT_SECRET", &errs))
 	c.GoogleRefresh = Secret(secret("GOOGLE_REFRESH_TOKEN", &errs))
