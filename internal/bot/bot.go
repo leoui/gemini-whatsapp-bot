@@ -438,7 +438,10 @@ func (b *Bot) applyMedia(ctx context.Context, log *slog.Logger, m Message, role 
 		reply = strings.TrimSpace(imageRe.ReplaceAllString(reply, ""))
 		if b.Images == nil {
 			reply += "\n(Pembuatan gambar belum dikonfigurasi.)"
-		} else if img, err := b.Images.Generate(ctx, im[1]); err != nil {
+		} else if img, err := b.Images.Generate(ctx, im[1]); errors.Is(err, imagegen.ErrQuota) {
+			log.Info("image quota used up")
+			reply += "\n(Kuota pembuatan gambar hari ini sudah habis. Coba lagi besok setelah jam 07.00 WIB ya.)"
+		} else if err != nil {
 			log.Warn("image generation failed", "err", err)
 			reply += "\n(Maaf, gambar gagal dibuat.)"
 		} else {

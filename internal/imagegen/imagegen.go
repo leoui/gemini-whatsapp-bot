@@ -20,6 +20,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/leoui/gemini-whatsapp-bot/internal/config"
 )
@@ -32,7 +34,15 @@ type Generator struct {
 	CFToken     config.Secret // API token with Workers AI permission only
 	GeminiKeys  []config.Secret
 	ImagenModel string // default imagen-4.0-generate-001
+
+	mu        sync.Mutex
+	exhausted time.Time // quota used up until this time (next 00:00 UTC)
+	now       func() time.Time
 }
+
+// ErrQuota: the free daily image allowance is used up. Nothing else is
+// tried (no paid fallback) until it resets at 00:00 UTC.
+var ErrQuota = errors.New("daily free image quota used up")
 
 type Image struct {
 	MIME string
@@ -44,6 +54,9 @@ func (g *Generator) Generate(ctx context.Context, prompt string) (*Image, error)
 		prompt = string(r[:1000])
 	}
 	var errs []error
+	if g.CFAccount != "" && g.CFToken != "" {
+		return g.cloudflare(ctx, prompt)
+	}
 	// Workers AI free plan: 10k neurons/day; when used up the call fails
 	// (no charge) and the next, cheaper model is tried.
 	if g.CFAccount != "" && g.CFToken != "" {
@@ -68,6 +81,45 @@ func (g *Generator) Generate(ctx context.Context, prompt string) (*Image, error)
 	return nil, errors.Join(errs...)
 }
 
+func (g *Generator) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+// cloudflare tries the Workers AI models, best first. When the free daily
+// allocation is used up it stops (ErrQuota) and remembers that until the
+// reset, so later requests do no work and nothing paid is tried.
+func (g *Generator) cloudflare(ctx context.Context, prompt string) (*Image, error) {
+	g.mu.Lock()
+	until := g.exhausted
+	g.mu.Unlock()
+	if g.clock().Before(until) {
+		return nil, ErrQuota
+	}
+	var errs []error
+	quota := 0
+	for _, model := range cfModels {
+		img, err := g.workersAI(ctx, prompt, model)
+		if err == nil {
+			return img, nil
+		}
+		if errors.Is(err, ErrQuota) {
+			quota++
+		}
+		errs = append(errs, err)
+	}
+	if quota == len(cfModels) {
+		reset := g.clock().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		g.mu.Lock()
+		g.exhausted = reset
+		g.mu.Unlock()
+		return nil, ErrQuota
+	}
+	return nil, errors.Join(errs...)
+}
+
 // Best first. FLUX.2 klein 9B ~1.4k neurons/image (~7/day free),
 // klein 4B ~0.1k (~90/day), FLUX.1 schnell ~0.06k.
 var cfModels = []string{
@@ -75,6 +127,8 @@ var cfModels = []string{
 	"@cf/black-forest-labs/flux-2-klein-4b",
 	"@cf/black-forest-labs/flux-1-schnell",
 }
+
+var quotaMsg = regexp.MustCompile(`(?i)neuron|allocation|quota|daily limit`)
 
 var cfAccountRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -124,6 +178,9 @@ func (g *Generator) workersAI(ctx context.Context, prompt, model string) (*Image
 		msg := ""
 		if len(out.Errors) > 0 {
 			msg = ": " + out.Errors[0].Message
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || quotaMsg.MatchString(msg) {
+			return nil, fmt.Errorf("workers ai %s: HTTP %d%s: %w", name, resp.StatusCode, msg, ErrQuota)
 		}
 		return nil, fmt.Errorf("workers ai %s: HTTP %d%s", name, resp.StatusCode, msg)
 	}
